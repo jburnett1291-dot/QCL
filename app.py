@@ -8,6 +8,13 @@ Data source : Google Sheet (CSV export) — Type='Total' rows are source of trut
 Run         : streamlit run qcl_hub.py
 
 
+v3.5 CHANGELOG
+--------------
+* ADMIN CONSOLE  : Discord-owner allowlist + PIN-gated GitHub uploads, visible
+                   path review, private-repository enforcement for bot files,
+                   secret-file checks, and one non-force commit per batch.
+
+
 v3.4 CHANGELOG
 --------------
 * DRAFT ROOM      : live Railway draft board, authenticated picks, commissioner
@@ -55,6 +62,10 @@ import requests as _hub_requests
 import base64
 import json
 import streamlit.components.v1 as components
+from qcl_admin_console import (
+    is_owner_id as _qcl_admin_owner_id,
+    render_admin_console as _render_admin_console,
+)
 
 
 # =============================================================================
@@ -421,6 +432,16 @@ def login_widget(key="sidebar"):
         if c2.button("Log out", key=f"logout_{key}"):
             st.session_state.pop("discord_user", None)
             st.session_state.pop("auth_expires_at", None)
+            for admin_key in (
+                "qcl_admin_user_id", "qcl_admin_expires_at", "qcl_admin_staged",
+                "qcl_admin_pin_attempts", "qcl_admin_locked_until",
+                "qcl_admin_pin_message", "qcl_admin_confirm",
+                "qcl_admin_uploads_qcl", "qcl_admin_uploads_bot",
+            ):
+                st.session_state.pop(admin_key, None)
+            for admin_key in list(st.session_state.keys()):
+                if admin_key.startswith("qcl_admin_confirm_"):
+                    st.session_state.pop(admin_key, None)
             st.session_state.pop("_qcl_cookie_probe", None)
             st.session_state.pop("_qcl_cookie_fallback", None)
             st.session_state.pop("_qcl_cookie_write_attempted", None)
@@ -3733,6 +3754,11 @@ elif _viewer_access["role"] == "player":
     VIEWS.insert(3, "👥 Players Desk")
 if _commissioner_access:
     VIEWS.insert(3, "Commissioner Desk")
+if _qcl_admin_owner_id(
+    (_viewer or {}).get("id"),
+    _cfg("QCL_ADMIN_OWNER_DISCORD_IDS", ""),
+):
+    VIEWS.insert(3, "🔐 Admin Console")
 if st.session_state.get("qcl_nav") not in VIEWS:
     st.session_state["qcl_nav"] = VIEWS[0]
 st.sidebar.caption("EXPLORE")
@@ -3802,6 +3828,9 @@ if view_mode == "Commissioner Desk":
         st.error("Commissioner access could not be verified.")
     else:
         _render_commissioner_desk(_viewer)
+    st.stop()
+if view_mode == "🔐 Admin Console":
+    _render_admin_console(st, _viewer, _cfg, requests)
     st.stop()
 if view_mode == "🗂 My QTCG Binder":
     render_qtcg_binder(current_user())
