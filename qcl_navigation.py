@@ -18,6 +18,7 @@ PAGE_GROUPS = {
         "🏢 Franchise Hub",
         "🏆 Power Rankings & SOS",
         "🏆 Playoffs",
+        "🧢 Draft Room",
     ),
     "👥 Players": (
         "🔦 Player Spotlight",
