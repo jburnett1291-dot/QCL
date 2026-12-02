@@ -41,7 +41,7 @@ ROUTES = {
     "🏆 Tournament Central": Route(
         phase="before_stats",
         renderer="render",
-        module="qcl_tournament",
+        module="qcl_experience",
     ),
     "📱 Mobile Hub": Route(
         phase="before_stats",

@@ -72,7 +72,8 @@ from qcl_navigation import render_navigation
 # =============================================================================
 # QCL VISUAL CONNECTION V1
 import qcl_visuals as _qv
-from qcl_graphs import chart as _qcl_chart
+from qcl_experience import chart as _qcl_chart
+from qcl_experience import install as _qcl_install_experience
 
 st.set_page_config(page_title="QCL LEAGUE CENTRAL", page_icon="🏀", layout="wide")
 
@@ -4120,6 +4121,7 @@ def render_discord_page():
 
 # Install the shared click-to-flip card styling before early dispatch.
 _qv.install_styles()
+_qcl_install_experience()
 st.sidebar.caption("QCL Visuals V1 · connected")
 
 dispatch_qcl_page(view_mode, globals(), phase="before_stats")
