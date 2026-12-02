@@ -10,7 +10,8 @@ The Film renderer remains in qcl_film.py.
 Phases:
     before_stats:
         Mobile Hub, News, Registration, member desks,
-        Commissioner Desk, Binder, QTCG Desk, Film.
+        Commissioner Desk, Binder, QTCG Desk, Film,
+        Profile, Open Packs, Player Cards, and Discord.
 
     after_loader:
         Admin Console, after load_data has been defined
@@ -82,6 +83,24 @@ ROUTES = {
         renderer="render",
         module="qcl_film",
     ),
+    "👤 My Profile": Route(
+        phase="before_stats",
+        renderer="render_profile_page",
+        argument="user",
+    ),
+    "🎁 Open Packs": Route(
+        phase="before_stats",
+        renderer="render_open_pack",
+        argument="user",
+    ),
+    "🃏 Player Cards": Route(
+        phase="before_stats",
+        renderer="render_merged_cards_v2",
+    ),
+    "💬 Discord": Route(
+        phase="before_stats",
+        renderer="render_discord_page",
+    ),
     "🔐 Admin Console": Route(
         phase="after_loader",
         renderer="_render_admin_console",
@@ -95,6 +114,7 @@ MOBILE_LINKS = (
     "📰 News & Updates",
     "📝 Register",
     "Film Terminal",
+    "👤 My Profile",
     "🏠 League Home & Awards",
     "🛡️ League Teams",
     "🗃️ Full Player Database",
@@ -102,6 +122,8 @@ MOBILE_LINKS = (
     "🧢 Draft Room",
     "🗂 My QTCG Binder",
     "🎁 Open Packs",
+    "🃏 Player Cards",
+    "💬 Discord",
 )
 
 
@@ -140,8 +162,8 @@ def _render_mobile_hub(
     st.title("📱 QCL Mobile Hub")
     st.caption(
         "Choose a page. News, registration, member desks, "
-        "QTCG collection pages, and Film open without loading "
-        "league statistics."
+        "QTCG collection pages, Profile, Open Packs, Player Cards, "
+        "Discord, and Film open without loading league statistics."
     )
 
     available = set(namespace.get("VIEWS", ()))
@@ -244,6 +266,7 @@ def dispatch(
                 "This page is not available to your account. "
                 "Sign in with an approved Discord account."
             )
+
         elif view_mode == "📱 Mobile Hub":
             _render_mobile_hub(namespace, access)
 
@@ -263,6 +286,7 @@ def dispatch(
                         f"{route.module} must provide a callable "
                         f"'{route.renderer}' renderer."
                     )
+
             else:
                 renderer = _required(namespace, route.renderer)
 
