@@ -3831,7 +3831,7 @@ if view_mode == "Commissioner Desk":
     else:
         _render_commissioner_desk(_viewer)
     st.stop()
-iif view_mode == "🔐 Admin Console":
+if view_mode == "🔐 Admin Console":
     _render_admin_console(
         st=st,
         user=_viewer,
