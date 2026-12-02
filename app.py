@@ -64,6 +64,8 @@ import json
 import streamlit.components.v1 as components
 from qcl_admin_console import is_owner_id as _qcl_admin_owner_id
 from qcl_easy_admin import render_admin_console as _render_admin_console
+from qcl_router import dispatch as dispatch_qcl_page
+from qcl_navigation import render_navigation
 
 # =============================================================================
 # 1. CONFIG
@@ -3712,13 +3714,10 @@ def _render_news():
     st.caption("Use Quick access or the sidebar to browse. Discord linking is optional; approved members can access their desk.")
 
 
-st.sidebar.markdown("""
-<div class="sidebar-brand">
-    <div class="sidebar-brand__mark">QSPN / ANALYTICS</div>
-    <div class="sidebar-brand__title">QCL League Hub</div>
-    <div class="sidebar-brand__sub">The league, at a glance.</div>
-</div>
-""", unsafe_allow_html=True)
+# =============================================================================
+# GROUPED NAVIGATION
+# =============================================================================
+
 VIEWS = [
     "📰 News & Updates",
     "📱 Mobile Hub",
@@ -3750,53 +3749,50 @@ VIEWS = [
     "💬 Discord",
     "📖 Record Book & Milestones",
 ]
+
+# Preserve existing permission-based page visibility.
+# Router and backend authorization checks remain in place.
 if _viewer_access["role"] == "gm":
     VIEWS.insert(3, "🏢 GM Desk")
 elif _viewer_access["role"] == "player":
     VIEWS.insert(3, "👥 Players Desk")
+
 if _commissioner_access:
     VIEWS.insert(3, "Commissioner Desk")
+
 if _qcl_admin_owner_id(
     (_viewer or {}).get("id"),
     _cfg("QCL_ADMIN_OWNER_DISCORD_IDS", ""),
 ):
     VIEWS.insert(3, "🔐 Admin Console")
-if st.session_state.get("qcl_nav") not in VIEWS:
-    st.session_state["qcl_nav"] = VIEWS[0]
-st.sidebar.caption("EXPLORE")
-view_mode = st.sidebar.radio("Navigation", VIEWS, label_visibility="collapsed", key="qcl_nav")
-try:
-    login_widget(key="sidebar")
-except Exception as exc:
-    st.sidebar.error(f"Discord login display failed: {type(exc).__name__}: {exc}")
-st.sidebar.divider()
-st.sidebar.markdown(
-    '<a href="/qtcg" style="color:#d4af37;font-weight:700;'
-    'text-decoration:none;">Open QTCG Activity</a>',
-    unsafe_allow_html=True,
-)
-if _commissioner_access_error:
-    st.sidebar.caption("Commissioner access could not be verified.")
-if os.path.exists("Logo.png"):
-    st.sidebar.image("Logo.png", width=140)
 
+view_mode = render_navigation(VIEWS)
 
-def _open_quick_page():
-    selected = st.session_state["qcl_quick_page"]
-    if selected in VIEWS:
-        st.session_state["qcl_nav"] = selected
+with st.sidebar:
+    st.divider()
+    st.caption("DISCORD ACCOUNT")
 
+    try:
+        login_widget(key="sidebar")
+    except Exception as exc:
+        st.error(
+            "Discord login display failed: "
+            f"{type(exc).__name__}"
+        )
 
-def _go_to_page(page):
-    st.session_state["qcl_nav"] = page
+    if _commissioner_access_error:
+        st.caption("Commissioner access could not be verified.")
 
+    st.divider()
 
-st.selectbox(
-    "📱 Quick access — tap to open a page",
-    ["Choose a page…"] + VIEWS,
-    key="qcl_quick_page",
-    on_change=_open_quick_page,
-)
+    st.markdown(
+        '<a href="/qtcg" style="color:#d4af37;font-weight:700;'
+        'text-decoration:none;">Open QTCG Activity</a>',
+        unsafe_allow_html=True,
+    )
+
+    if os.path.exists("Logo.png"):
+        st.image("Logo.png", width=100)
 
 dispatch_qcl_page(view_mode, globals(), phase="before_stats")
 
