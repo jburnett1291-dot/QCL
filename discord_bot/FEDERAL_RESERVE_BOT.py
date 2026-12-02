@@ -4461,7 +4461,7 @@ async def fast5_close_cmd(ctx: commands.Context):
 @bot.event
 async def on_ready():
     print(f"[FEDERAL RESERVE] logged in as {bot.user} \u2014 THE REFUND machine armed.")
-    print(f"[FEDERAL RESERVE] security: admin PIN {'SET' if cfg('admin_pin_hash') else 'NOT SET \u2014 run /fed pin'} "
+    print(f"[FEDERAL RESERVE] security: admin PIN {'SET' if cfg('admin_pin_hash') else 'NOT SET — run /fed pin'} "
           f"| coach PINs on file: {len(STATE['registry'].get('coach_pins', {}))} "
           f"| every admin action PIN-gated, {ADMIN_PIN_SESSION_MINUTES}-min unlock sessions")
     print("[FEDERAL RESERVE] crash recovery: step-by-step checkpoints post to Discord + console after every completed step")

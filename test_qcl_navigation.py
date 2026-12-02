@@ -11,6 +11,7 @@ EXPECTED_PAGES = [
     "📰 News & Updates",
     "📱 Mobile Hub",
     "📝 Register",
+    "🏆 Tournament Central",
     "🏠 League Home & Awards",
     "Film Terminal",
     "🌌 Player Galaxy",
@@ -81,6 +82,34 @@ def _view_mode_dispatch_labels(tree):
                 item.value for item in candidates
                 if isinstance(item, ast.Constant) and isinstance(item.value, str)
             )
+    # Pages may dispatch through the central router instead of
+    # an inline view_mode comparison in app.py.
+    router_path = APP_PATH.with_name("qcl_router.py")
+    router_tree = ast.parse(
+        router_path.read_text(encoding="utf-8"),
+        filename=str(router_path),
+    )
+    for statement in router_tree.body:
+        if not isinstance(statement, ast.Assign):
+            continue
+        if not any(
+            isinstance(target, ast.Name) and target.id == "ROUTES"
+            for target in statement.targets
+        ):
+            continue
+        if not isinstance(statement.value, ast.Dict):
+            raise AssertionError("Router ROUTES must be a literal dictionary")
+        for key, value in zip(
+            statement.value.keys, statement.value.values
+        ):
+            if (
+                isinstance(key, ast.Constant)
+                and isinstance(key.value, str)
+                and isinstance(value, ast.Call)
+                and isinstance(value.func, ast.Name)
+                and value.func.id == "Route"
+            ):
+                labels.add(key.value)
     return labels
 
 

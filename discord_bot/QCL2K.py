@@ -7608,7 +7608,7 @@ async def tvt_library(interaction: _tvt_discord.Interaction, tier: _tvt_ac.Choic
         for nm in players:
             rem = _left(nm, tname)
             rtag = f"  \u00b7  {rem}/{TVT_PRINT_RUN[tname]} left" if rem is not None else ""
-            lines.append(f"\u2022 **{nm}** \u2014 {_tvt_pool['arch'].get(nm,'\u2014')}{rtag}")
+            lines.append(f"\u2022 **{nm}** \u2014 {_tvt_pool['arch'].get(nm,'—')}{rtag}")
         chunks, buf = [], ""
         for ln in lines:
             if len(buf) + len(ln) + 1 > 3800:
@@ -11847,7 +11847,7 @@ class QCMyCards(View):
             st = _qc_card_state(c, self.live_stats)
             if st == "stale":
                 stale_n += 1
-            row = (f"\u2003{'\u2b50 ' if cid == act else '\u2003'}"
+            row = (f"\u2003{'⭐ ' if cid == act else ' '}"
                    f"**{c.get('award') or c.get('template_id')}** "
                    f"\u00b7 {c.get('layout_id','')} \u00b7 {_qc_state_badge(st)}")
             (trophies if c.get("award") else regular).append(row)
@@ -12236,7 +12236,7 @@ async def createacard(interaction: discord.Interaction,
                     f"Your first single-image card is **free**. Start building, or browse "
                     f"the library first?")
         if role_acc:
-            head += f"\n\n\U0001f396\ufe0f From your roles: _{' \u00b7 '.join(role_acc)}_"
+            head += f"\n\n\U0001f396\ufe0f From your roles: _{' · '.join(role_acc)}_"
         await interaction.followup.send(head, view=v, ephemeral=True)
     except Exception:
         await session.close()
