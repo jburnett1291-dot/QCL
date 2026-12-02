@@ -1,222 +1,400 @@
 """
-Shared QCL graph presentation.
+Modern QCL charts.
 
-Compatible with the supplied Streamlit/Plotly dashboard.
-Does not change statistical calculations or simulation probabilities.
+Presentation changes only:
+- Modern Plotly styling.
+- Radar polygons become normalized horizontal comparisons.
+- Histograms become aligned binned-frequency curves.
+- Spotlight bars become game-by-game point/line traces.
+
+Does not change league statistics or simulation outcomes.
 """
 
+import hashlib
 import inspect
 
+import numpy as np
 import plotly.graph_objects as go
 import streamlit as st
 
 
-GOLD = "#e6bf55"
-BLUE = "#38bdf8"
-GREEN = "#58d39a"
-RED = "#ef7277"
+GOLD = "#f4cf76"
+BLUE = "#64d8ff"
+GREEN = "#63deb0"
+RED = "#ff8597"
 
 PALETTE = [
-    GOLD,
-    BLUE,
-    GREEN,
-    "#a78bfa",
-    "#fb7185",
-    "#fb923c",
-    "#2dd4bf",
-    "#93c5fd",
+    GOLD, BLUE, GREEN, "#b7a1ff",
+    RED, "#ffb879", "#66dfd7", "#aac5ff",
 ]
 
+OLD_COLORS = {
+    "#d4af37": GOLD,
+    "#e6bf55": GOLD,
+    "#ffd700": GOLD,
+    "#00bfff": BLUE,
+    "#cc0000": RED,
+    "#ff5555": RED,
+    "#00ff88": GREEN,
+    "#2f6b3f": GREEN,
+    "#6b2f2f": RED,
+}
 
-def _plain_number(value, default):
+
+def _number(value, fallback):
     try:
-        return float(value)
+        value = float(value)
+        return value if np.isfinite(value) else fallback
     except (TypeError, ValueError):
-        return default
+        return fallback
+
+
+def _color(value):
+    if isinstance(value, str):
+        return OLD_COLORS.get(value.lower(), value)
+    if isinstance(value, (list, tuple, np.ndarray)):
+        return [
+            OLD_COLORS.get(item.lower(), item)
+            if isinstance(item, str) else item
+            for item in value
+        ]
+    return value
+
+
+def _comparison(source):
+    """Replace radar geometry, retaining its normalized comparison values."""
+    traces = [
+        trace for trace in source.data
+        if trace.type == "scatterpolar"
+    ]
+    if not traces:
+        return source
+
+    # Do not discard other trace types in a mixed figure.
+    if len(traces) != len(source.data):
+        return source
+
+    categories = list(traces[0].theta or [])
+    if len(categories) > 1 and categories[-1] == categories[0]:
+        categories.pop()
+
+    if not categories:
+        return source
+
+    result = go.Figure()
+    colors = [
+        _color(trace.line.color) or PALETTE[index % len(PALETTE)]
+        for index, trace in enumerate(traces)
+    ]
+
+    if len(traces) == 2:
+        first = list(traces[0].r)[:len(categories)]
+        second = list(traces[1].r)[:len(categories)]
+        xs, ys = [], []
+
+        for category, left, right in zip(categories, first, second):
+            xs.extend([left, right, None])
+            ys.extend([category, category, None])
+
+        result.add_trace(go.Scatter(
+            x=xs,
+            y=ys,
+            mode="lines",
+            line=dict(color="rgba(190,205,230,.25)", width=5),
+            hoverinfo="skip",
+            showlegend=False,
+        ))
+
+    for index, trace in enumerate(traces):
+        result.add_trace(go.Scatter(
+            x=list(trace.r)[:len(categories)],
+            y=categories,
+            mode="markers",
+            name=trace.name,
+            marker=dict(
+                color=colors[index],
+                size=13 if index == 0 else 10,
+                line=dict(color="#101622", width=2),
+            ),
+            hovertemplate=(
+                "<b>%{y}</b><br>"
+                "Normalized score: %{x:.1f} / 100"
+                "<extra>%{fullData.name}</extra>"
+            ),
+        ))
+
+    result.update_layout(
+        title=source.layout.title.to_plotly_json(),
+        height=max(380, len(categories) * 48 + 130),
+        xaxis=dict(
+            range=[-3, 103],
+            title="Normalized comparison · 0–100",
+            tickvals=[0, 25, 50, 75, 100],
+        ),
+        yaxis=dict(
+            categoryorder="array",
+            categoryarray=categories,
+            autorange="reversed",
+        ),
+        showlegend=True,
+        meta=dict(qcl_comparison=True),
+    )
+    return result
+
+
+def _distribution(source):
+    """Aligned frequency curves; original simulation samples stay unchanged."""
+    histograms = [
+        trace for trace in source.data
+        if trace.type == "histogram"
+    ]
+
+    if not histograms or len(histograms) != len(source.data):
+        return source
+
+    # Leave specialized or weighted histograms untouched.
+    if any(
+        trace.y is not None
+        or trace.histnorm not in (None, "")
+        or trace.histfunc not in (None, "count")
+        or trace.cumulative.enabled
+        or trace.orientation == "h"
+        for trace in histograms
+    ):
+        return source
+
+    arrays = []
+    for trace in histograms:
+        try:
+            values = np.asarray(trace.x, dtype=float)
+            values = values[np.isfinite(values)]
+        except (TypeError, ValueError):
+            return source
+        if not len(values):
+            return source
+        arrays.append(values)
+
+    combined = np.concatenate(arrays)
+    requested = max(
+        int(trace.nbinsx or 32)
+        for trace in histograms
+    )
+    bins = np.histogram_bin_edges(
+        combined,
+        bins=min(60, max(12, requested)),
+    )
+    centers = (bins[:-1] + bins[1:]) / 2
+
+    result = go.Figure(layout=source.layout)
+    for index, (trace, values) in enumerate(zip(histograms, arrays)):
+        counts, _ = np.histogram(values, bins=bins)
+        color = _color(trace.marker.color)
+        if not isinstance(color, str):
+            color = PALETTE[index % len(PALETTE)]
+
+        result.add_trace(go.Scatter(
+            x=centers,
+            y=counts,
+            customdata=np.column_stack([bins[:-1], bins[1:]]),
+            name=trace.name or "Simulations",
+            mode="lines",
+            line=dict(color=color, width=3),
+            fill="tozeroy",
+            fillcolor=_rgba(color, .10),
+            hovertemplate=(
+                "Bin %{customdata[0]:.1f}–%{customdata[1]:.1f}"
+                "<br>%{y:,} simulated games"
+                "<extra>%{fullData.name}</extra>"
+            ),
+        ))
+
+    result.update_yaxes(title="Simulated games per bin", rangemode="tozero")
+    return result
+
+
+def _rgba(color, opacity):
+    if isinstance(color, str) and len(color) == 7 and color.startswith("#"):
+        try:
+            values = [
+                int(color[index:index + 2], 16)
+                for index in (1, 3, 5)
+            ]
+            return f"rgba({values[0]},{values[1]},{values[2]},{opacity})"
+        except ValueError:
+            pass
+    return f"rgba(100,216,255,{opacity})"
+
+
+def _spotlight(source):
+    """Modernize the supplied bar + rolling-average player trend."""
+    bars = [trace for trace in source.data if trace.type == "bar"]
+    lines = [
+        trace for trace in source.data
+        if trace.type == "scatter"
+        and trace.name == "3-game avg"
+    ]
+
+    if len(bars) != 1 or len(lines) != 1:
+        return source
+
+    result = go.Figure(layout=source.layout)
+    for trace in source.data:
+        if trace is bars[0]:
+            result.add_trace(go.Scatter(
+                x=trace.x,
+                y=trace.y,
+                name=trace.name,
+                mode="lines+markers",
+                line=dict(color="rgba(164,184,215,.35)", width=2),
+                marker=dict(
+                    size=8,
+                    color=_color(trace.marker.color),
+                    line=dict(color="#101622", width=2),
+                ),
+                hovertemplate=(
+                    "Game %{x}<br>%{y:.1f}"
+                    "<extra>%{fullData.name}</extra>"
+                ),
+            ))
+        else:
+            result.add_trace(trace)
+
+    return result
 
 
 def chart(figure, *args, **kwargs):
-    """
-    Render an existing Plotly figure using QCL's shared graph style.
-
-    Preserves:
-      - data and statistical calculations
-      - explicit semantic colors
-      - reversed axes
-      - category order
-      - radar ranges
-      - existing hover templates
-      - chart-selection arguments supplied by the caller
-    """
     fig = go.Figure(figure)
+    fig = _comparison(fig)
+    fig = _distribution(fig)
+    fig = _spotlight(fig)
 
     title = str(fig.layout.title.text or "")
-    is_galaxy = "Player Galaxy" in title
-    is_probability_strip = (
-        _plain_number(fig.layout.height, 450) <= 160
-    )
-
-    cartesian_types = {
-        "bar", "scatter", "scattergl",
-        "histogram", "heatmap", "box", "violin",
-    }
-    trace_types = {trace.type for trace in fig.data}
-    cartesian = bool(trace_types & cartesian_types)
-
-    has_lines = any(
-        trace.type in {"scatter", "scattergl"}
-        and "lines" in (getattr(trace, "mode", "") or "")
-        for trace in fig.data
-    )
-
-    font = dict(
-        family="Inter, system-ui, -apple-system, sans-serif",
-        color="#e5edf8",
-        size=12,
+    galaxy = "Player Galaxy" in title
+    strip = _number(fig.layout.height, 450) <= 160
+    comparison = (
+        isinstance(fig.layout.meta, dict)
+        and fig.layout.meta.get("qcl_comparison")
     )
 
     fig.update_layout(
         template="plotly_dark",
         autosize=True,
-        paper_bgcolor="#101722" if not is_galaxy else "#080b18",
-        plot_bgcolor="#101722" if not is_galaxy else "#080b18",
-        font=font,
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
         colorway=PALETTE,
+        font=dict(
+            family="Inter, ui-sans-serif, system-ui, sans-serif",
+            size=12,
+            color="#dbe5f4",
+        ),
+        title=dict(
+            text=title,
+            x=.01,
+            xanchor="left",
+            font=dict(size=18, color="#f5f8ff"),
+        ),
         hoverlabel=dict(
-            bgcolor="#192539",
-            bordercolor="#526581",
-            font=dict(
-                family=font["family"],
-                color="#f8fafc",
-                size=13,
-            ),
+            bgcolor="#192338",
+            bordercolor="rgba(170,193,230,.25)",
+            font=dict(size=13, color="#f5f8ff"),
             namelength=-1,
         ),
         legend=dict(
+            orientation="h",
+            x=0,
+            y=-.18,
+            xanchor="left",
+            yanchor="top",
             bgcolor="rgba(0,0,0,0)",
-            font=dict(color="#c4d0e1", size=11),
-            itemclick="toggle",
-            itemdoubleclick="toggleothers",
+            font=dict(size=11, color="#b7c6dc"),
+            title_text="",
         ),
+        hovermode="closest",
+        bargap=.28,
     )
-
-    # Remove fixed figure widths: let Streamlit fit the current column.
     fig.layout.width = None
 
-    if title:
+    if not strip:
         fig.update_layout(
-            title=dict(
-                text=title,
-                x=0.025,
-                xanchor="left",
-                font=dict(color="#f1f5fb", size=17),
-            )
+            height=int(max(400, _number(fig.layout.height, 460))),
+            margin=dict(l=15, r=20, t=65 if title else 25, b=85),
         )
 
-    if not is_probability_strip:
-        height = _plain_number(fig.layout.height, 440)
-        fig.layout.height = int(max(380, height))
-
-        # Keep enough room for titles and chart controls.
-        fig.update_layout(
-            margin=dict(
-                l=24,
-                r=24,
-                t=75 if title else 45,
-                b=70,
-            )
-        )
-
-    if cartesian and not is_galaxy:
+    if not galaxy:
         fig.update_xaxes(
             automargin=True,
-            gridcolor="rgba(148,163,184,.09)",
-            zerolinecolor="rgba(148,163,184,.25)",
-            linecolor="rgba(148,163,184,.18)",
-            tickfont=dict(color="#aebed3", size=11),
-            title_font=dict(color="#cbd5e1", size=12),
+            showline=False,
+            showgrid=bool(comparison),
+            gridcolor="rgba(166,190,225,.08)",
+            zeroline=False,
+            ticks="",
+            tickfont=dict(size=11, color="#8fa3bf"),
+            title_font=dict(size=12, color="#9eb0ca"),
         )
         fig.update_yaxes(
             automargin=True,
-            gridcolor="rgba(148,163,184,.09)",
-            zerolinecolor="rgba(148,163,184,.25)",
-            linecolor="rgba(148,163,184,.18)",
-            tickfont=dict(color="#aebed3", size=11),
-            title_font=dict(color="#cbd5e1", size=12),
+            showline=False,
+            showgrid=not bool(comparison),
+            gridcolor="rgba(166,190,225,.08)",
+            zeroline=True,
+            zerolinecolor="rgba(166,190,225,.16)",
+            ticks="",
+            tickfont=dict(size=11, color="#9eb0ca"),
+            title_font=dict(size=12, color="#9eb0ca"),
         )
 
-        # Unified hover helps time-series comparison, but is not appropriate
-        # for unrelated player scatter points.
-        if has_lines:
-            fig.update_layout(hovermode="x unified")
-            fig.update_xaxes(
-                showspikes=True,
-                spikecolor="#8da2be",
-                spikethickness=1,
-                spikedash="dot",
-                spikemode="across",
-            )
-        elif fig.layout.hovermode is None:
-            fig.update_layout(hovermode="closest")
-
-    if "scatterpolar" in trace_types:
-        fig.update_layout(
-            polar=dict(
-                bgcolor="#101722",
-                radialaxis=dict(
-                    gridcolor="rgba(148,163,184,.18)",
-                    linecolor="rgba(148,163,184,.18)",
-                    tickfont=dict(color="#93a6bf", size=10),
-                ),
-                angularaxis=dict(
-                    gridcolor="rgba(148,163,184,.14)",
-                    linecolor="rgba(148,163,184,.18)",
-                    tickfont=dict(color="#d2dcea", size=11),
-                ),
-            ),
-            margin=dict(l=65, r=65, t=75, b=70),
-        )
-
-    # Bar borders improve readability without overriding W/L/team colors.
     for trace in fig.data:
-        if trace.type in {"bar", "histogram"}:
-            trace.update(
-                marker_line_color="rgba(255,255,255,.12)",
-                marker_line_width=0.6,
-            )
+        if hasattr(trace, "marker"):
+            if trace.marker.color is not None:
+                trace.marker.color = _color(trace.marker.color)
+            if trace.type in {"bar", "histogram"}:
+                trace.marker.line.width = 0
+            elif trace.type in {"scatter", "scattergl"}:
+                trace.marker.line.update(
+                    color="rgba(240,248,255,.6)", width=1,
+                )
 
         if trace.type in {"scatter", "scattergl"}:
-            mode = getattr(trace, "mode", "") or ""
-            if "lines" in mode:
-                existing = _plain_number(trace.line.width, 2)
-                trace.line.width = max(2.5, existing)
+            mode = trace.mode or ""
+            if trace.line.color:
+                trace.line.color = _color(trace.line.color)
+            if "lines" in mode and not comparison:
+                trace.line.width = max(
+                    2.5, _number(trace.line.width, 2.5)
+                )
 
-    if is_galaxy:
+        if trace.type == "bar":
+            # Rounded bars when supported by the installed Plotly version.
+            if "cornerradius" in trace.marker._valid_props:
+                trace.marker.cornerradius = 5
+
+    if any(
+        trace.type == "scatter"
+        and "lines" in (trace.mode or "")
+        for trace in fig.data
+    ) and not comparison and not galaxy:
+        fig.update_layout(hovermode="x unified")
+
+    if galaxy:
         fig.update_layout(
             height=620,
             dragmode="pan",
-            hovermode="closest",
-            margin=dict(l=10, r=10, t=65, b=30),
-            legend=dict(
-                orientation="h",
-                yanchor="top",
-                y=-0.02,
-                x=0,
-                title_text="Archetype",
-            ),
+            margin=dict(l=5, r=5, t=60, b=90),
         )
+
+    if fig.layout.uirevision is None:
+        identity = go.Figure(data=fig.data).to_json()
+        fig.layout.uirevision = hashlib.sha256(
+            identity.encode()
+        ).hexdigest()[:16]
 
     config = {
         "displaylogo": False,
         "responsive": True,
-        "displayModeBar": not is_probability_strip,
-        # Avoid trapping normal page scrolling on phones.
+        "displayModeBar": False if strip else "hover",
         "scrollZoom": False,
         "doubleClick": "reset+autosize",
-        "modeBarButtonsToRemove": [
-            "lasso2d",
-            "select2d",
-        ],
+        "modeBarButtonsToRemove": ["lasso2d", "select2d"],
         "toImageButtonOptions": {
             "format": "png",
             "filename": "qcl-analytics",
@@ -226,32 +404,14 @@ def chart(figure, *args, **kwargs):
     config.update(kwargs.pop("config", {}) or {})
 
     kwargs["theme"] = None
-
-    # Support both the supplied older Streamlit floor and newer versions.
+    stretch = kwargs.pop("use_container_width", True)
     parameters = inspect.signature(st.plotly_chart).parameters
-    use_container_width = kwargs.pop("use_container_width", True)
 
     if "width" in parameters:
-        kwargs.setdefault(
-            "width",
-            "stretch" if use_container_width else "content",
-        )
+        kwargs.setdefault("width", "stretch" if stretch else "content")
     else:
-        kwargs["use_container_width"] = use_container_width
-
-    # Preserve user zoom/legend state while the chart's data stays the same.
-    # Changes to the figure data appropriately reset the view.
-    if fig.layout.uirevision is None:
-        import hashlib
-
-        identity = go.Figure(data=fig.data).to_json()
-        fig.layout.uirevision = hashlib.sha256(
-            identity.encode("utf-8")
-        ).hexdigest()[:16]
+        kwargs["use_container_width"] = stretch
 
     return st.plotly_chart(
-        fig,
-        *args,
-        config=config,
-        **kwargs,
+        fig, *args, config=config, **kwargs
     )
