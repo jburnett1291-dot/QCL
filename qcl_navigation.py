@@ -1,9 +1,10 @@
 """
-QCL grouped navigation.
+QCL interactive navigation.
 
-Uses the existing VIEWS list as the list of available pages.
-Permission-gated pages are displayed only when app.py includes them
-in VIEWS. Authorization remains the responsibility of each page/router.
+Clickable section tiles and page buttons replace dropdown/radio navigation.
+
+Keeps qcl_nav compatible with app.py, the router, and existing page shortcuts.
+Permission-based visibility still comes from the VIEWS list supplied by app.py.
 """
 
 import streamlit as st
@@ -61,55 +62,106 @@ PAGE_GROUPS = {
 
 
 GROUP_DESCRIPTIONS = {
-    "🏀 League": "News, teams, standings, and postseason.",
-    "👥 Players": "Player profiles, comparisons, and league records.",
-    "🧰 Tools": "Build lineups and explore matchup projections.",
-    "🎬 Film": "Upload and review game footage.",
-    "🎴 QTCG": "Your collection, packs, and fantasy tools.",
-    "👤 My Account": "Your profile, registration, and member access.",
-    "🔐 League Management": "Authorized commissioner and owner tools.",
-    "📂 Other": "Additional Hub pages.",
+    "🏀 League": "The league. Your next destination.",
+    "👥 Players": "Scout the talent. Compare the numbers.",
+    "🧰 Tools": "Build a lineup. Test a matchup.",
+    "🎬 Film": "Step into the Film Terminal.",
+    "🎴 QTCG": "Your cards. Your packs. Your collection.",
+    "👤 My Account": "Your identity and league connections.",
+    "🔐 League Management": "Commissioner and owner controls.",
+    "📂 Other": "More from the QCL Hub.",
+}
+
+
+# Shorter labels are presentation-only.
+# The original page names remain unchanged in qcl_nav.
+PAGE_LABELS = {
+    "📰 News & Updates": "📰 News & Updates",
+    "📱 Mobile Hub": "📱 Mobile Hub",
+    "🏠 League Home & Awards": "🏠 League Central",
+    "🛡️ League Teams": "🛡️ League Teams",
+    "🏢 Franchise Hub": "🏢 Franchise Hub",
+    "🏆 Power Rankings & SOS": "📊 Power Rankings",
+    "🏆 Playoffs": "🏆 Playoff Central",
+    "🧢 Draft Room": "🧢 Draft Room",
+    "🔦 Player Spotlight": "🔦 Player Spotlight",
+    "🗃️ Full Player Database": "🗃️ Player Database",
+    "🌌 Player Galaxy": "🌌 Player Galaxy",
+    "⚔️ Head-to-Head Radar": "⚔️ Head-to-Head",
+    "🥊 Rivalry Corner": "🥊 Rivalries",
+    "📖 Record Book & Milestones": "📖 Records & Milestones",
+    "🏦 The Vault": "🏦 The Vault",
+    "🔮 Oracle Predictor": "🔮 Oracle Predictor",
+    "🧪 Lineup Lab": "🧪 Lineup Lab",
+    "🔬 Advanced Analytics Lab": "🔬 Analytics Lab",
+    "Film Terminal": "🎬 Film Terminal",
+    "🎮 QTCG Desk": "🎮 QTCG Desk",
+    "🗂 My QTCG Binder": "🗂 My Binder",
+    "🎁 Open Packs": "🎁 Open Packs",
+    "📈 Card Market": "📈 Card Market",
+    "🎴 Qwiks TCG": "🎴 Fantasy Lineups",
+    "🏅 Awards & Rewards": "🏅 Awards & Rewards",
+    "👤 My Profile": "👤 My Profile",
+    "📝 Register": "📝 Register",
+    "🃏 Player Cards": "🃏 Player Cards",
+    "💬 Discord": "💬 Discord",
+    "🏢 GM Desk": "🏢 GM Desk",
+    "👥 Players Desk": "👥 Players Desk",
+    "Commissioner Desk": "📋 Commissioner Desk",
+    "🔐 Admin Console": "🔐 Admin Console",
 }
 
 
 def _available_groups(views):
-    """Filter groups using app.py's existing available-page list."""
+    """Keep only pages app.py makes available to this viewer."""
     available = set(views)
-    grouped = {}
+    groups = {}
     assigned = set()
 
     for group, pages in PAGE_GROUPS.items():
         visible = [page for page in pages if page in available]
 
         if visible:
-            grouped[group] = visible
+            groups[group] = visible
             assigned.update(visible)
 
-    # Future pages remain reachable even before being assigned a group.
     remaining = [page for page in views if page not in assigned]
 
     if remaining:
-        grouped["📂 Other"] = remaining
+        groups["📂 Other"] = remaining
 
-    return grouped
+    return groups
 
 
-def _select_first_page_in_group(groups):
-    """Runs before the next render when the section selector changes."""
-    selected_group = st.session_state.get("qcl_nav_group")
-    pages = groups.get(selected_group, [])
+def _group_for_page(page, groups):
+    for group, pages in groups.items():
+        if page in pages:
+            return group
+    return None
 
-    if pages:
-        st.session_state["qcl_nav"] = pages[0]
+
+def _open_section(group):
+    """Explore a section without changing the currently displayed page."""
+    st.session_state["_qcl_click_section"] = group
+
+
+def _show_menu():
+    st.session_state["_qcl_click_section"] = None
+
+
+def _open_page(page, group):
+    """Widget callbacks execute before app.py starts its next render."""
+    st.session_state["qcl_nav"] = page
+    st.session_state["_qcl_click_section"] = group
+    st.session_state["_qcl_click_last_page"] = page
 
 
 def render_navigation(views):
     """
-    Render grouped navigation and return the selected existing page name.
+    Render clickable navigation and return the selected original page name.
 
-    Preserves qcl_nav so router buttons and other page shortcuts can continue
-    selecting pages. A shortcut to another section automatically switches
-    the section selector on the next run.
+    No radio widget owns qcl_nav, so existing page shortcuts can continue
+    setting it directly.
     """
     views = list(dict.fromkeys(views))
 
@@ -117,47 +169,117 @@ def render_navigation(views):
         raise ValueError("QCL navigation requires at least one available page.")
 
     groups = _available_groups(views)
-    group_names = list(groups)
-
     selected_page = st.session_state.get("qcl_nav")
 
     if selected_page not in views:
         selected_page = views[0]
         st.session_state["qcl_nav"] = selected_page
 
-    selected_group = next(
-        group
-        for group, pages in groups.items()
-        if selected_page in pages
-    )
+    current_group = _group_for_page(selected_page, groups)
 
-    # Synchronize before creating widgets. This also handles navigation
-    # initiated by Mobile Hub or other page shortcuts.
-    if st.session_state.get("qcl_nav_group") != selected_group:
-        st.session_state["qcl_nav_group"] = selected_group
+    if "_qcl_click_section" not in st.session_state:
+        # First visit starts with the section launcher.
+        st.session_state["_qcl_click_section"] = None
+
+    last_page = st.session_state.get("_qcl_click_last_page")
+
+    # A shortcut elsewhere in the Hub changed the page.
+    # Reveal that page's section automatically.
+    if last_page is not None and last_page != selected_page:
+        st.session_state["_qcl_click_section"] = current_group
+
+    section = st.session_state.get("_qcl_click_section")
+
+    # Permission or availability changes must not leave stale menu entries.
+    if section not in groups:
+        section = None
+        st.session_state["_qcl_click_section"] = None
 
     with st.sidebar:
-        st.markdown("### 🏀 QCL League Hub")
-        st.caption("QSPN Analytics · Ball or Mute")
+        st.caption("QSPN / LEAGUE CONTROL")
+        st.markdown("## 🏀 QCL HUB")
 
-        st.selectbox(
-            "Section",
-            group_names,
-            key="qcl_nav_group",
-            on_change=_select_first_page_in_group,
-            args=(groups,),
-        )
+        if section is None:
+            st.caption("PICK YOUR NEXT MOVE")
+            st.write("")
 
-        active_group = st.session_state["qcl_nav_group"]
-        pages = groups[active_group]
+            group_names = list(groups)
 
-        st.caption(GROUP_DESCRIPTIONS.get(active_group, ""))
+            # Two-column section launcher.
+            for index in range(0, len(group_names), 2):
+                columns = st.columns(2)
 
-        selected_page = st.radio(
-            "Pages",
-            pages,
-            key="qcl_nav",
-            label_visibility="collapsed",
-        )
+                for offset, column in enumerate(columns):
+                    position = index + offset
+
+                    if position >= len(group_names):
+                        continue
+
+                    group = group_names[position]
+
+                    with column:
+                        st.button(
+                            group,
+                            key=f"qcl_click_group_{position}",
+                            use_container_width=True,
+                            type=(
+                                "primary"
+                                if group == current_group
+                                else "secondary"
+                            ),
+                            help=GROUP_DESCRIPTIONS.get(group, ""),
+                            on_click=_open_section,
+                            args=(group,),
+                        )
+
+            st.write("")
+            st.caption("NOW OPEN")
+            st.write(PAGE_LABELS.get(selected_page, selected_page))
+
+            if current_group:
+                st.button(
+                    "↗ Show current section",
+                    key="qcl_click_current_section",
+                    use_container_width=True,
+                    on_click=_open_section,
+                    args=(current_group,),
+                )
+
+        else:
+            st.button(
+                "← Back to menu",
+                key="qcl_click_back",
+                use_container_width=True,
+                on_click=_show_menu,
+            )
+
+            st.markdown(f"### {section}")
+            st.caption(GROUP_DESCRIPTIONS.get(section, ""))
+            st.write("")
+
+            for index, page in enumerate(groups[section]):
+                active = page == selected_page
+                label = PAGE_LABELS.get(page, page)
+
+                if active:
+                    label = f"{label}  •"
+
+                st.button(
+                    label,
+                    key=f"qcl_click_page_{section}_{index}",
+                    use_container_width=True,
+                    type="primary" if active else "secondary",
+                    help="Currently open" if active else f"Open {label}",
+                    on_click=_open_page,
+                    args=(page, section),
+                )
+
+            st.write("")
+            st.caption(
+                "Highlighted = currently open. "
+                "Back to menu lets you explore another section."
+            )
+
+    st.session_state["_qcl_click_last_page"] = selected_page
 
     return selected_page
