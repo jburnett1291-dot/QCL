@@ -143,6 +143,7 @@ import base64
 import time
 import urllib.parse
 from datetime import datetime, timedelta
+from qcl_router import dispatch as dispatch_qcl_page
 
 _AUTH = "https://discord.com/api/oauth2/authorize"
 _TOKEN = "https://discord.com/api/oauth2/token"
@@ -3797,8 +3798,9 @@ st.selectbox(
     on_change=_open_quick_page,
 )
 
-  dispatch_qcl_page(view_mode, globals(), phase="before_stats")
+dispatch_qcl_page(view_mode, globals(), phase="before_stats")
 
+# =============================================================================
 # 3. DATA ENGINE
 # =============================================================================
 def basic_name_clean(raw_name):
