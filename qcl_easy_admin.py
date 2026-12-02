@@ -856,6 +856,7 @@ def render_admin_console(st, user, config, http, stats_loader=None):
             "🔗 Attach / edit card",
             "📸 Player photo",
             "🛡️ Team logo",
+            "🏆 Tournament Manager",
             "⚙️ Advanced tools",
         ],
         key="qcl_admin_ui_easy_action",
@@ -928,6 +929,23 @@ def render_admin_console(st, user, config, http, stats_loader=None):
                     http, token, repo, branch, require_private=False
                 )
             st.session_state[snapshot_key] = snapshot
+
+        if action == "🏆 Tournament Manager":
+            from qcl_tournament_admin import render as render_tournament_admin
+
+            render_tournament_admin(
+                st=st,
+                user=user,
+                config=config,
+                http=http,
+                token=token,
+                repo=repo,
+                branch=branch,
+                snapshot=snapshot,
+                key=key,
+                publish=_publish,
+            )
+            return
 
         players = _roster(stats_loader)
 
