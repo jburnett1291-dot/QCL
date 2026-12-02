@@ -62,7 +62,7 @@ import requests as _hub_requests
 import base64
 import json
 import streamlit.components.v1 as components
-from qcl__console import is_owner_id as _qcl_admin_owner_id
+from qcl_admin_console import is_owner_id as _qcl_admin_owner_id
 from qcl_easy_admin import render_admin_console as _render_admin_console
 
 
