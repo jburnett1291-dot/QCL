@@ -12,6 +12,7 @@ import streamlit as st
 
 PAGE_GROUPS = {
     "🏀 League": (
+        "🏆 Tournament Central",
         "📰 News & Updates",
         "📱 Mobile Hub",
         "🏠 League Home & Awards",
@@ -76,6 +77,7 @@ GROUP_DESCRIPTIONS = {
 # Shorter labels are presentation-only.
 # The original page names remain unchanged in qcl_nav.
 PAGE_LABELS = {
+    "🏆 Tournament Central": "🏆 Tournament Central",
     "📰 News & Updates": "📰 News & Updates",
     "📱 Mobile Hub": "📱 Mobile Hub",
     "🏠 League Home & Awards": "🏠 League Central",

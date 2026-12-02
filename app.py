@@ -3723,6 +3723,7 @@ def _render_news():
 # =============================================================================
 
 VIEWS = [
+    "🏆 Tournament Central",
     "📰 News & Updates",
     "📱 Mobile Hub",
     "📝 Register",

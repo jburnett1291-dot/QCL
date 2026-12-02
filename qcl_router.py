@@ -38,6 +38,11 @@ class Route:
 
 
 ROUTES = {
+    "🏆 Tournament Central": Route(
+        phase="before_stats",
+        renderer="render",
+        module="qcl_tournament",
+    ),
     "📱 Mobile Hub": Route(
         phase="before_stats",
         renderer="_render_mobile_hub",
@@ -111,6 +116,7 @@ ROUTES = {
 
 
 MOBILE_LINKS = (
+    "🏆 Tournament Central",
     "📰 News & Updates",
     "📝 Register",
     "Film Terminal",
