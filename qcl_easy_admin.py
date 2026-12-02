@@ -22,7 +22,7 @@ from pathlib import PurePosixPath
 
 import pandas as pd
 
-import qcl__console as engine
+import qcl_admin_console as engine
 
 DEFAULT_REPO = "jburnett1291-dot/QCL"
 IMAGE_EXTENSIONS = engine.IMAGE_EXTENSIONS
