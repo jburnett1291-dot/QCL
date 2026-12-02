@@ -70,6 +70,10 @@ from qcl_navigation import render_navigation
 # =============================================================================
 # 1. CONFIG
 # =============================================================================
+# QCL VISUAL CONNECTION V1
+import qcl_visuals as _qv
+from qcl_graphs import chart as _qcl_chart
+
 st.set_page_config(page_title="QCL LEAGUE CENTRAL", page_icon="🏀", layout="wide")
 
 st.markdown("""
@@ -3794,6 +3798,329 @@ with st.sidebar:
     if os.path.exists("Logo.png"):
         st.image("Logo.png", width=100)
 
+
+# Card/profile and Discord routes may run before the stats pipeline.
+# Keep their dependencies available before the router can call st.stop().
+_ASSET_BASE = os.path.dirname(os.path.abspath(__file__))
+
+_CARD_FIELDS = ["gamertag", "twitter", "twitch", "youtube", "psn", "xbox",
+                "position", "team"]
+
+
+_TIER_CLASS = {"Legendary": "legendary", "Epic": "epic", "Rare": "rare",
+               "Uncommon": "uncommon", "Common": "common"}
+
+
+QCL_GUILD_ID = "1406018430607298693"   # <- your Discord server id
+
+
+def _base():
+    return _ASSET_BASE if "_ASSET_BASE" in globals() else "."
+
+
+@st.cache_data(ttl=30)
+def _load_json(name):
+    p = os.path.join(_base(), name)
+    if not os.path.exists(p):
+        return {}
+    try:
+        with open(p, "r", encoding="utf-8") as f:
+            return json.load(f) or {}
+    except Exception:
+        return {}
+
+
+def _merge_one(discord_id, player_rec, coach_rec):
+    """Field-by-field: player value wins, coach fills the gaps."""
+    out = {"discord_id": discord_id}
+    # display name + avatar: prefer player (verified via login), else coach
+    out["display_name"] = (player_rec.get("discord_name")
+                           or coach_rec.get("display_name")
+                           or coach_rec.get("discord_tag") or "Unknown")
+    out["discord_tag"] = coach_rec.get("discord_tag") or player_rec.get("discord_name", "")
+    out["avatar"] = player_rec.get("avatar")
+    for f in _CARD_FIELDS:
+        pv = (player_rec.get(f) or "").strip() if isinstance(player_rec.get(f), str) else player_rec.get(f)
+        cv = (coach_rec.get(f) or "").strip() if isinstance(coach_rec.get(f), str) else coach_rec.get(f)
+        out[f] = pv or cv or ""
+    # provenance: who set the identity
+    out["source"] = "player" if player_rec else "coach"
+    return out
+
+
+def get_merged_players():
+    """Return {discord_id: merged_card} across both sources."""
+    players = _load_json("social_links.json")      # player-driven
+    coaches = _load_json("registrations.json")     # coach fallback
+    ids = set(players) | set(coaches)
+    merged = {}
+    for did in ids:
+        merged[did] = _merge_one(did, players.get(did, {}), coaches.get(did, {}))
+    return merged
+
+
+def render_merged_cards_v2():
+    return _qv.profiles(
+        globals(),
+        key="merged_v2",
+    )
+
+
+def render_open_pack(user):
+    st.subheader("🎁 Open a Pack")
+    if not user:
+        st.info("Log in with Discord to open packs — they mint to your collection.")
+        return
+
+    try:
+        snapshot = _qcl_binder_snapshot(user)
+        if not snapshot.get("entry"):
+            st.info("No QCL account is saved for this Discord login yet. Claim a starter pack first.")
+            return
+        balance = _qtcg_api_request("GET", "/balance", user)
+        binder = _qtcg_api_request("POST", "/binder", user)
+    except Exception as exc:
+        st.error(f"Could not load the shared QTCG account: {exc}")
+        return
+    mismatch = _qtcg_snapshot_mismatch(snapshot, balance, binder)
+    if mismatch:
+        st.error(mismatch)
+        st.info(
+            "The binder can still be viewed from QCL, but pack writes stay paused until "
+            "Railway's GITHUB_TOKEN can read and write the QCL repository Contents."
+        )
+        return
+    cards_owned = binder.get("cards", [])
+    try:
+        pack_cost = max(0, int(balance["pack_cost"]))
+    except (KeyError, TypeError, ValueError):
+        st.error("The QTCG API did not return a valid pack cost.")
+        return
+    coins = balance.get("coins", 0)
+    total_owned = sum(
+        max(1, int(card.get("count", 1)))
+        for card in cards_owned if isinstance(card, dict)
+    )
+    col1, col2 = st.columns([1, 1])
+    col1.metric("QTCG coins", coins)
+    col2.metric("Cards in binder", total_owned)
+    st.caption(f"Pack cost: {pack_cost} coins · pulls and charges are handled by the shared QTCG server.")
+    if st.button("🃏 Draw & Rip a Pack", type="primary", use_container_width=True):
+        try:
+            opened = _qtcg_api_request(
+                "POST", "/openpack", user, {"stake": pack_cost}
+            )
+            pulled = opened.get("cards", [])
+            if not isinstance(pulled, list) or not pulled:
+                raise RuntimeError("The QTCG API returned no cards for this pack.")
+            st.session_state["_qtcg_last_site_pull"] = {
+                "user_id": str(user.get("id", "")),
+                "cards": pulled,
+                "charged": opened.get("staked", pack_cost),
+            }
+        except Exception as exc:
+            st.error(f"Pack was not opened: {exc}")
+            return
+        _qcl_public_sources.clear()
+        _rerun()
+
+    pull_state = st.session_state.get("_qtcg_last_site_pull", {})
+    same_user = (
+        isinstance(pull_state, dict)
+        and pull_state.get("user_id") == str(user.get("id", ""))
+    )
+    pulled = pull_state.get("cards", []) if same_user else []
+    if pulled and st.button("🔄 Reset Pack View", use_container_width=True):
+        st.session_state.pop("_qtcg_last_site_pull", None)
+        _rerun()
+
+    if not pulled:
+        st.caption("Tap the pack button to open a server-verified pack.")
+        return
+
+    cards_data = []
+    for card in pulled:
+        if not isinstance(card, dict):
+            continue
+        tier = str(card.get("tier") or "Common")
+        cards_data.append({
+            "n": str(card.get("name") or "Unknown player"),
+            "c": _TIER_CLASS.get(tier.title(), "common"),
+            "t": tier.upper()[:24],
+        })
+    if not cards_data:
+        st.info("The pack was saved, but its card reveal could not be displayed.")
+        return
+    cards_js = json.dumps(cards_data, ensure_ascii=True, separators=(",", ":"))
+    cards_js = cards_js.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+
+    pack_html = """
+    <!DOCTYPE html>
+    <html>
+    <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <style>
+    * { margin:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+    body {
+      background:transparent; min-height:360px; display:flex; flex-direction:column;
+      align-items:center; justify-content:center; font-family:-apple-system,system-ui,sans-serif;
+      overflow:hidden; touch-action:manipulation; padding:16px;
+    }
+    /* ---- THE PACK ---- */
+    .pack {
+      width:220px; height:320px; border-radius:20px; cursor:pointer; position:relative;
+      background:linear-gradient(135deg,#5865F2 0%,#8b5cf6 45%,#ec4899 100%);
+      box-shadow:0 25px 60px rgba(88,101,242,.55),inset 0 2px 20px rgba(255,255,255,.25);
+      display:flex; align-items:center; justify-content:center; overflow:hidden;
+      transition:transform .25s;
+    }
+    .pack:active { transform:scale(.96); }
+    .pack::before {
+      content:''; position:absolute; top:0; left:-60%; width:40%; height:100%;
+      background:linear-gradient(90deg,transparent,rgba(255,255,255,.5),transparent);
+      transform:skewX(-20deg); animation:sheen 2.5s infinite;
+    }
+    @keyframes sheen { 0%{left:-60%;} 60%,100%{left:160%;} }
+    .pack .logo {
+      color:#fff; font-size:24px; font-weight:900; letter-spacing:3px;
+      text-shadow:0 3px 12px rgba(0,0,0,.5); z-index:2; text-align:center;
+    }
+    .pack .sub { font-size:11px; letter-spacing:4px; opacity:.85; margin-top:6px; }
+    .rip {
+      position:absolute; inset:0; z-index:3; pointer-events:none;
+      background:radial-gradient(circle,rgba(255,255,255,.95),transparent 60%);
+      opacity:0;
+    }
+    .pack.opening { animation:shake .12s ease-in-out 6; }
+    @keyframes shake {
+      0%,100%{transform:translateX(0) rotate(0);}
+      25%{transform:translateX(-6px) rotate(-2deg);}
+      75%{transform:translateX(6px) rotate(2deg);}
+    }
+    .pack.burst { animation:burst .5s ease-out forwards; }
+    @keyframes burst { to{transform:scale(1.6);opacity:0;filter:blur(8px);} }
+    .pack.burst .rip { animation:flash .5s ease-out; }
+    @keyframes flash { 0%{opacity:0;} 40%{opacity:1;} 100%{opacity:0;} }
+
+    /* ---- THE REVEAL ---- */
+    .reveal { display:none; gap:12px; flex-wrap:wrap; justify-content:center;
+      max-width:640px; padding:0 8px; }
+    .reveal.show { display:flex; }
+    .rc {
+      width:110px; height:158px; border-radius:12px; position:relative;
+      display:flex; flex-direction:column; align-items:center; justify-content:center;
+      color:#fff; font-weight:900; opacity:0; transform:translateY(40px) rotateY(90deg);
+      box-shadow:0 12px 34px rgba(0,0,0,.55);
+    }
+    .rc.in { animation:flip .6s cubic-bezier(.2,.9,.3,1.2) forwards; }
+    @keyframes flip { to{opacity:1;transform:translateY(0) rotateY(0);} }
+    .t { font-size:10px; letter-spacing:1px; opacity:.9; }
+    .n { font-size:14px; margin-top:6px; text-align:center; padding:0 6px; }
+    .common { background:linear-gradient(135deg,#4b5563,#374151); }
+    .uncommon { background:linear-gradient(135deg,#16a34a,#15803d); }
+    .rare { background:linear-gradient(135deg,#2563eb,#1e40af); }
+    .epic { background:linear-gradient(135deg,#7c3aed,#5b21b6); box-shadow:0 0 30px rgba(124,58,237,.5); }
+    .legendary { background:linear-gradient(135deg,#f59e0b,#d97706); box-shadow:0 0 40px rgba(245,158,11,.7); }
+    .legendary::after {
+      content:''; position:absolute; inset:0; border-radius:12px;
+      background:linear-gradient(115deg,transparent 30%,rgba(255,255,255,.6) 50%,transparent 70%);
+      background-size:200% 200%; animation:holo 2s linear infinite; mix-blend-mode:overlay;
+    }
+    @keyframes holo { 0%{background-position:0 0;} 100%{background-position:200% 200%;} }
+    .hint { color:#9ca3af; font-size:13px; margin-top:20px; height:20px; text-align:center; width:100%; }
+    </style>
+    </head>
+    <body>
+      <div class="pack" id="pack" onclick="rip()">
+        <div class="rip" id="ripFx"></div>
+        <div class="logo">QCL PACK<div class="sub">TAP TO OPEN</div></div>
+      </div>
+      <div class="reveal" id="reveal"></div>
+      <div class="hint" id="hint">Tap the pack</div>
+    <script>
+      const cards = __CARDS__;
+      function rip(){
+        const pack=document.getElementById('pack');
+        document.getElementById('hint').textContent='';
+        pack.classList.add('opening');
+        setTimeout(()=>{ pack.classList.remove('opening'); pack.classList.add('burst');
+          document.getElementById('ripFx').style.opacity=1; }, 720);
+        setTimeout(()=>{ pack.style.display='none'; showCards(); }, 1200);
+      }
+      function showCards(){
+        const wrap=document.getElementById('reveal'); wrap.classList.add('show');
+        cards.forEach((card,i)=>{
+          const el=document.createElement('div');
+          el.className='rc '+card.c;
+          el.innerHTML='<div class="t"></div><div class="n"></div>';
+          el.querySelector('.t').textContent=card.t;
+          el.querySelector('.n').textContent=card.n;
+          wrap.appendChild(el);
+          setTimeout(()=>el.classList.add('in'), 150 + i*260);
+        });
+      }
+    </script>
+    </body>
+    </html>
+    """.replace("__CARDS__", cards_js)
+    
+    components.html(pack_html, height=400)
+    charged = pull_state.get("charged", pack_cost) if same_user else pack_cost
+    st.caption(
+        f"Charged {charged} coins. The cards and balance are saved to the "
+        "same QTCG collection used by Discord."
+    )
+
+
+@st.cache_data(ttl=60)
+def _hub_discord_widget(guild_id):
+    try:
+        r = _hub_requests.get(f"https://discord.com/api/guilds/{guild_id}/widget.json", timeout=6)
+        if r.status_code == 200:
+            return r.json()
+        if r.status_code == 403:
+            return {"_error": "Server Widget is off. Enable it in Server Settings -> Widget."}
+        return {"_error": f"Discord returned {r.status_code}."}
+    except Exception as e:
+        return {"_error": f"Couldn't reach Discord ({type(e).__name__})."}
+
+
+def render_discord_page():
+    st.subheader("\U0001f4ac Our Discord")
+    d = _hub_discord_widget(QCL_GUILD_ID)
+    if d.get("_error"):
+        st.info(d["_error"])
+        return
+    online = d.get("presence_count", 0)
+    members = d.get("members", [])
+    invite = d.get("instant_invite") or "https://discord.gg/"
+    c1, c2, c3 = st.columns([1,1,2])
+    c1.markdown(f"<div style='background:#5865F2;border-radius:12px;padding:16px;text-align:center;'>"
+                f"<div style='color:#fff;font-size:32px;font-weight:900;'>{online}</div>"
+                f"<div style='color:#dbe0ff;font-size:12px;'>ONLINE NOW</div></div>", unsafe_allow_html=True)
+    c2.markdown(f"<div style='background:#161b22;border:1px solid #30363d;border-radius:12px;padding:16px;text-align:center;'>"
+                f"<div style='color:#fff;font-size:32px;font-weight:900;'>{len(members)}</div>"
+                f"<div style='color:#8b949e;font-size:12px;'>SHOWN</div></div>", unsafe_allow_html=True)
+    c3.markdown(f"<div style='background:#161b22;border:1px solid #30363d;border-radius:12px;padding:16px;'>"
+                f"<div style='color:#fff;font-weight:800;'>\U0001f7e2 {d.get('name','Server')}</div>"
+                f"<a href='{invite}' target='_blank' style='color:#5865F2;font-weight:700;text-decoration:none;'>"
+                f"Join the Discord \u2192</a></div>", unsafe_allow_html=True)
+    if members:
+        chips = []
+        for m in members[:40]:
+            dot = {"online":"#3ba55d","idle":"#faa81a","dnd":"#ed4245"}.get(m.get("status","online"),"#747f8d")
+            chips.append(f"<span style='display:inline-block;background:#21262d;border-radius:14px;"
+                         f"padding:4px 10px;margin:3px;font-size:12px;color:#e6edf3;'>"
+                         f"<span style='color:{dot};'>\u25cf</span> {m.get('username','?')}</span>")
+        st.markdown("<div style='margin-top:12px;'>"+"".join(chips)+"</div>", unsafe_allow_html=True)
+        st.caption(f"Live from Discord \u00b7 refreshes each minute")
+
+
+# Install the shared click-to-flip card styling before early dispatch.
+_qv.install_styles()
+st.sidebar.caption("QCL Visuals V1 · connected")
+
 dispatch_qcl_page(view_mode, globals(), phase="before_stats")
 
 # =============================================================================
@@ -4371,71 +4698,12 @@ def render_podium(title, top3_df, stat_col):
 
 
 def generate_2k_player_card(player_name, stats, rank=""):
-    rank_badge = (f'<div style="position:absolute; top:-10px; right:-10px; background:#d4af37; color:#000; '
-                  f'font-weight:bold; padding:8px; border-radius:50%; border:2px solid #fff; z-index:10;">#{rank}</div>'
-                  if rank else "")
-    clubs_html = ""
-    if isinstance(stats.get('Clubs'), list) and stats['Clubs']:
-        badges = "".join([f"<span class='chip'>{c}</span>" for c in stats['Clubs']])
-        clubs_html = f"<div style='margin-top:10px; padding-top:8px; border-top:1px dashed #444; width:100%;'>{badges}</div>"
-
-
-    def g(k):
-        return fnum(stats.get(k, 0))
-
-
-    try:
-        _art = player_card_uri(player_name)
-    except Exception:
-        _art = ""
-    try:
-        _col = team_color(stats.get('Team', ''))
-    except Exception:
-        _col = GOLD
-    _acc = player_accolades(player_name)
-    _acc_html = ("<div style='margin-top:8px;'>"
-                 + "".join(f"<span class='chip'>\U0001f3c5 {x}</span>" for x in _acc)
-                 + "</div>") if _acc else ""
-    _rar_name, _rar_col = card_rarity(player_name)
-    _rar_badge = (f'<div style="position:absolute; top:-10px; left:-10px; background:{_rar_col}; '
-                  f'color:#000; font-weight:900; font-size:10px; letter-spacing:1px; padding:5px 9px; '
-                  f'border-radius:10px; border:2px solid #fff; z-index:10;">{_rar_name.upper()}</div>')
-    if _art:
-        _front = (f'<img src="{_art}" style="max-width:100%; max-height:340px; '
-                  f'object-fit:contain; border-radius:8px;">')
-    else:
-        _hs = find_player_headshot_uri(player_name)
-        _face_img = (f'<img src="{_hs}" style="width:110px; height:110px; border-radius:50%; '
-                     f'object-fit:cover; border:2px solid #d4af37; margin-bottom:10px;">' if _hs else
-                     '<img src="https://upload.wikimedia.org/wikipedia/commons/7/7c/Profile_avatar_placeholder_large.png" '
-                     'style="width: 90px; border-radius: 50%; border: 2px solid #d4af37; margin-bottom: 10px;">')
-        _front = (
-            _face_img
-            + f'<h3 style="margin: 0; color: white; font-size: 18px;">{player_name}</h3>'
-            + f'<h2 style="color: #d4af37; margin-top: 5px; margin-bottom: 5px;">{g("PIE"):.1f} PIE</h2>'
-            + f'{clubs_html}')
-
-
-    return f'''<div class="flip-card" style="height: 380px;">
-{rank_badge}
-{_rar_badge}
-<div class="flip-card-inner">
-<div class="flip-card-front" style="border-color:{_col};">
-{_front}
-</div>
-<div class="flip-card-back" style="border-color:{_col};">
-<h4 style="color: #d4af37; border-bottom: 1px solid #333; padding-bottom: 3px; margin-top: 0; font-size: 14px;">Season Averages & Highs</h4>
-<div class="stat-row"><span class="stat-label">GP</span> <span class="stat-val">{int(g('GP'))}</span></div>
-<div class="stat-row"><span class="stat-label">PPG | RPG | APG</span> <span class="stat-val">{g('PTS'):.1f} | {g('REB'):.1f} | {g('AST'):.1f}</span></div>
-<div class="stat-row"><span class="stat-label">SEASON HIGHS</span> <span class="stat-val" style="color:#fff;">{int(g('High_PTS'))}P | {int(g('High_REB'))}R | {int(g('High_AST'))}A</span></div>
-<div class="stat-row"><span class="stat-label">CAREER HIGHS</span> <span class="stat-val" style="color:#d4af37;">{int(g('AT_High_PTS'))}P | {int(g('AT_High_REB'))}R | {int(g('AT_High_AST'))}A</span></div>
-<div class="stat-row"><span class="stat-label">DEF HIGHS (SZN)</span> <span class="stat-val">{int(g('High_STL'))}S | {int(g('High_BLK'))}B</span></div>
-<div class="stat-row"><span class="stat-label">FG% | 3P% | TS%</span> <span class="stat-val">{g('FG%'):.1f}% | {g('3P%'):.1f}% | {g('TS%'):.1f}%</span></div>
-<div class="stat-row"><span class="stat-label">USG | NetRtg</span> <span class="stat-val">{g('USG'):.1f}% | {g('NetRtg'):+.1f}</span></div>
-{_acc_html}
-</div>
-</div>
-</div>'''
+    return _qv.player_card_html(
+        globals(),
+        player_name,
+        stats,
+        rank,
+    )
 
 
 
@@ -4759,26 +5027,21 @@ _ROT_TPL = r"""
 
 
 
-def render_rotating_card(player, key="rc", team=None, height=440, speed_ms=4000):
-    """Rotating card: art (if any) + a season-by-season stat panel that cycles."""
-    seasons = player_season_lines(player)
-    if not seasons:
-        st.info("No season data for this player yet.")
-        return
-    _rn, _rc = card_rarity(player)
-    data = {"player": player,
-            "logo": find_team_logo_uri(team) if team else "",
-            "imgs": find_player_card_uris(player),
-            "headshot": find_player_headshot_uri(player),
-            "seasons": seasons,
-            "accolades": player_accolades(player),
-            "rarity": {"name": _rn, "color": _rc}}
-    accent = team_color(team) if team else GOLD
-    html = (_ROT_TPL.replace("__DATA__", json.dumps(data))
-                    .replace("__SPEED__", str(int(speed_ms)))
-                    .replace("__H__", str(int(height)))
-                    .replace("__ACC__", accent))
-    components.html(html, height=int(height) + 30, scrolling=False)
+def render_rotating_card(
+    player,
+    key="rc",
+    team=None,
+    height=440,
+    speed_ms=4000,
+):
+    return _qv.rotating_player(
+        globals(),
+        player,
+        key,
+        team,
+        height,
+        speed_ms,
+    )
 
 
 
@@ -5179,42 +5442,28 @@ def _galaxy_stat_value(value, column):
     return f"{number:.1f}"
 
 
-def render_modern_stat_row(rank, name, team, stat_val, percentile, color,
-                           stat_label, archetype="", secondary_stats=None):
-    """Render one Galaxy player as a responsive, animated stat card."""
-    pct_width = max(0, min(100, int(round(percentile * 100))))
-    secondary_stats = secondary_stats or []
-    chips = "".join(
-        f"<span class='galaxy-stat-chip'><b>{_html.escape(str(label))}</b> "
-        f"{_html.escape(str(value))}</span>"
-        for label, value in secondary_stats
-    )
-    badge = (
-        f"<span class='galaxy-tier-badge' style='color:{color};"
-        f"border-color:{color}55;background:{color}18;'>"
-        f"{pct_width}th percentile</span>"
-    )
-    archetype_html = (
-        f"<span class='galaxy-archetype'>{_html.escape(str(archetype))}</span>"
-        if archetype else ""
-    )
-    return (
-        "<article class='galaxy-stat-card'>"
-        f"<div class='galaxy-rank' style='color:{color};'>#{rank}</div>"
-        "<div class='galaxy-player-copy'>"
-        f"<div class='galaxy-player-name'>{_html.escape(str(name))}</div>"
-        f"<div class='galaxy-player-meta'>{_html.escape(str(team))} "
-        f"{badge}{archetype_html}</div>"
-        f"<div class='galaxy-stat-chips'>{chips}</div>"
-        "</div>"
-        "<div class='galaxy-card-value'>"
-        f"<div class='galaxy-stat-label'>{_html.escape(stat_label)}</div>"
-        f"<div class='galaxy-stat-value'>{_html.escape(str(stat_val))}</div>"
-        "<div class='galaxy-percentile-track'>"
-        f"<span style='width:{pct_width}%;background:linear-gradient(90deg,{color},#00bfff);'></span>"
-        "</div>"
-        "</div>"
-        "</article>"
+def render_modern_stat_row(
+    rank,
+    name,
+    team,
+    stat_val,
+    percentile,
+    color,
+    stat_label,
+    archetype="",
+    secondary_stats=None,
+):
+    return _qv.stat_row(
+        globals(),
+        rank,
+        name,
+        team,
+        stat_val,
+        percentile,
+        color,
+        stat_label,
+        archetype,
+        secondary_stats,
     )
 
 
@@ -5528,7 +5777,7 @@ def compute_stats(scope_df, full_df, min_gp_filter=0):
     }).reset_index()
 
 
-    p_stats.rename(columns={'PIE_Raw': 'PIE'}, inplace=True)
+    p_stats = p_stats.rename(columns={'PIE_Raw': 'PIE'})
     p_stats['DEF'] = p_stats['STL'] + p_stats['BLK']
     p_stats['Win%'] = (p_stats['Wins'] / p_stats['GP'].replace(0, 1)).round(3)
 
@@ -5819,215 +6068,8 @@ import streamlit.components.v1 as components
 
 
 # Match the rarity labels returned by the shared QTCG API.
-_TIER_CLASS = {"Legendary": "legendary", "Epic": "epic", "Rare": "rare",
-               "Uncommon": "uncommon", "Common": "common"}
 
 
-def render_open_pack(user):
-    st.subheader("🎁 Open a Pack")
-    if not user:
-        st.info("Log in with Discord to open packs — they mint to your collection.")
-        return
-
-    try:
-        snapshot = _qcl_binder_snapshot(user)
-        if not snapshot.get("entry"):
-            st.info("No QCL account is saved for this Discord login yet. Claim a starter pack first.")
-            return
-        balance = _qtcg_api_request("GET", "/balance", user)
-        binder = _qtcg_api_request("POST", "/binder", user)
-    except Exception as exc:
-        st.error(f"Could not load the shared QTCG account: {exc}")
-        return
-    mismatch = _qtcg_snapshot_mismatch(snapshot, balance, binder)
-    if mismatch:
-        st.error(mismatch)
-        st.info(
-            "The binder can still be viewed from QCL, but pack writes stay paused until "
-            "Railway's GITHUB_TOKEN can read and write the QCL repository Contents."
-        )
-        return
-    cards_owned = binder.get("cards", [])
-    try:
-        pack_cost = max(0, int(balance["pack_cost"]))
-    except (KeyError, TypeError, ValueError):
-        st.error("The QTCG API did not return a valid pack cost.")
-        return
-    coins = balance.get("coins", 0)
-    total_owned = sum(
-        max(1, int(card.get("count", 1)))
-        for card in cards_owned if isinstance(card, dict)
-    )
-    col1, col2 = st.columns([1, 1])
-    col1.metric("QTCG coins", coins)
-    col2.metric("Cards in binder", total_owned)
-    st.caption(f"Pack cost: {pack_cost} coins · pulls and charges are handled by the shared QTCG server.")
-    if st.button("🃏 Draw & Rip a Pack", type="primary", use_container_width=True):
-        try:
-            opened = _qtcg_api_request(
-                "POST", "/openpack", user, {"stake": pack_cost}
-            )
-            pulled = opened.get("cards", [])
-            if not isinstance(pulled, list) or not pulled:
-                raise RuntimeError("The QTCG API returned no cards for this pack.")
-            st.session_state["_qtcg_last_site_pull"] = {
-                "user_id": str(user.get("id", "")),
-                "cards": pulled,
-                "charged": opened.get("staked", pack_cost),
-            }
-        except Exception as exc:
-            st.error(f"Pack was not opened: {exc}")
-            return
-        _qcl_public_sources.clear()
-        _rerun()
-
-    pull_state = st.session_state.get("_qtcg_last_site_pull", {})
-    same_user = (
-        isinstance(pull_state, dict)
-        and pull_state.get("user_id") == str(user.get("id", ""))
-    )
-    pulled = pull_state.get("cards", []) if same_user else []
-    if pulled and st.button("🔄 Reset Pack View", use_container_width=True):
-        st.session_state.pop("_qtcg_last_site_pull", None)
-        _rerun()
-
-    if not pulled:
-        st.caption("Tap the pack button to open a server-verified pack.")
-        return
-
-    cards_data = []
-    for card in pulled:
-        if not isinstance(card, dict):
-            continue
-        tier = str(card.get("tier") or "Common")
-        cards_data.append({
-            "n": str(card.get("name") or "Unknown player"),
-            "c": _TIER_CLASS.get(tier.title(), "common"),
-            "t": tier.upper()[:24],
-        })
-    if not cards_data:
-        st.info("The pack was saved, but its card reveal could not be displayed.")
-        return
-    cards_js = json.dumps(cards_data, ensure_ascii=True, separators=(",", ":"))
-    cards_js = cards_js.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
-
-    pack_html = """
-    <!DOCTYPE html>
-    <html>
-    <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width,initial-scale=1">
-    <style>
-    * { margin:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
-    body {
-      background:transparent; min-height:360px; display:flex; flex-direction:column;
-      align-items:center; justify-content:center; font-family:-apple-system,system-ui,sans-serif;
-      overflow:hidden; touch-action:manipulation; padding:16px;
-    }
-    /* ---- THE PACK ---- */
-    .pack {
-      width:220px; height:320px; border-radius:20px; cursor:pointer; position:relative;
-      background:linear-gradient(135deg,#5865F2 0%,#8b5cf6 45%,#ec4899 100%);
-      box-shadow:0 25px 60px rgba(88,101,242,.55),inset 0 2px 20px rgba(255,255,255,.25);
-      display:flex; align-items:center; justify-content:center; overflow:hidden;
-      transition:transform .25s;
-    }
-    .pack:active { transform:scale(.96); }
-    .pack::before {
-      content:''; position:absolute; top:0; left:-60%; width:40%; height:100%;
-      background:linear-gradient(90deg,transparent,rgba(255,255,255,.5),transparent);
-      transform:skewX(-20deg); animation:sheen 2.5s infinite;
-    }
-    @keyframes sheen { 0%{left:-60%;} 60%,100%{left:160%;} }
-    .pack .logo {
-      color:#fff; font-size:24px; font-weight:900; letter-spacing:3px;
-      text-shadow:0 3px 12px rgba(0,0,0,.5); z-index:2; text-align:center;
-    }
-    .pack .sub { font-size:11px; letter-spacing:4px; opacity:.85; margin-top:6px; }
-    .rip {
-      position:absolute; inset:0; z-index:3; pointer-events:none;
-      background:radial-gradient(circle,rgba(255,255,255,.95),transparent 60%);
-      opacity:0;
-    }
-    .pack.opening { animation:shake .12s ease-in-out 6; }
-    @keyframes shake {
-      0%,100%{transform:translateX(0) rotate(0);}
-      25%{transform:translateX(-6px) rotate(-2deg);}
-      75%{transform:translateX(6px) rotate(2deg);}
-    }
-    .pack.burst { animation:burst .5s ease-out forwards; }
-    @keyframes burst { to{transform:scale(1.6);opacity:0;filter:blur(8px);} }
-    .pack.burst .rip { animation:flash .5s ease-out; }
-    @keyframes flash { 0%{opacity:0;} 40%{opacity:1;} 100%{opacity:0;} }
-
-    /* ---- THE REVEAL ---- */
-    .reveal { display:none; gap:12px; flex-wrap:wrap; justify-content:center;
-      max-width:640px; padding:0 8px; }
-    .reveal.show { display:flex; }
-    .rc {
-      width:110px; height:158px; border-radius:12px; position:relative;
-      display:flex; flex-direction:column; align-items:center; justify-content:center;
-      color:#fff; font-weight:900; opacity:0; transform:translateY(40px) rotateY(90deg);
-      box-shadow:0 12px 34px rgba(0,0,0,.55);
-    }
-    .rc.in { animation:flip .6s cubic-bezier(.2,.9,.3,1.2) forwards; }
-    @keyframes flip { to{opacity:1;transform:translateY(0) rotateY(0);} }
-    .t { font-size:10px; letter-spacing:1px; opacity:.9; }
-    .n { font-size:14px; margin-top:6px; text-align:center; padding:0 6px; }
-    .common { background:linear-gradient(135deg,#4b5563,#374151); }
-    .uncommon { background:linear-gradient(135deg,#16a34a,#15803d); }
-    .rare { background:linear-gradient(135deg,#2563eb,#1e40af); }
-    .epic { background:linear-gradient(135deg,#7c3aed,#5b21b6); box-shadow:0 0 30px rgba(124,58,237,.5); }
-    .legendary { background:linear-gradient(135deg,#f59e0b,#d97706); box-shadow:0 0 40px rgba(245,158,11,.7); }
-    .legendary::after {
-      content:''; position:absolute; inset:0; border-radius:12px;
-      background:linear-gradient(115deg,transparent 30%,rgba(255,255,255,.6) 50%,transparent 70%);
-      background-size:200% 200%; animation:holo 2s linear infinite; mix-blend-mode:overlay;
-    }
-    @keyframes holo { 0%{background-position:0 0;} 100%{background-position:200% 200%;} }
-    .hint { color:#9ca3af; font-size:13px; margin-top:20px; height:20px; text-align:center; width:100%; }
-    </style>
-    </head>
-    <body>
-      <div class="pack" id="pack" onclick="rip()">
-        <div class="rip" id="ripFx"></div>
-        <div class="logo">QCL PACK<div class="sub">TAP TO OPEN</div></div>
-      </div>
-      <div class="reveal" id="reveal"></div>
-      <div class="hint" id="hint">Tap the pack</div>
-    <script>
-      const cards = __CARDS__;
-      function rip(){
-        const pack=document.getElementById('pack');
-        document.getElementById('hint').textContent='';
-        pack.classList.add('opening');
-        setTimeout(()=>{ pack.classList.remove('opening'); pack.classList.add('burst');
-          document.getElementById('ripFx').style.opacity=1; }, 720);
-        setTimeout(()=>{ pack.style.display='none'; showCards(); }, 1200);
-      }
-      function showCards(){
-        const wrap=document.getElementById('reveal'); wrap.classList.add('show');
-        cards.forEach((card,i)=>{
-          const el=document.createElement('div');
-          el.className='rc '+card.c;
-          el.innerHTML='<div class="t"></div><div class="n"></div>';
-          el.querySelector('.t').textContent=card.t;
-          el.querySelector('.n').textContent=card.n;
-          wrap.appendChild(el);
-          setTimeout(()=>el.classList.add('in'), 150 + i*260);
-        });
-      }
-    </script>
-    </body>
-    </html>
-    """.replace("__CARDS__", cards_js)
-    
-    components.html(pack_html, height=400)
-    charged = pull_state.get("charged", pack_cost) if same_user else pack_cost
-    st.caption(
-        f"Charged {charged} coins. The cards and balance are saved to the "
-        "same QTCG collection used by Discord."
-    )
 
 
 
@@ -6052,103 +6094,17 @@ import os
 import json
 
 
-def _base():
-    return _ASSET_BASE if "_ASSET_BASE" in globals() else "."
 
 
-@st.cache_data(ttl=30)
-def _load_json(name):
-    p = os.path.join(_base(), name)
-    if not os.path.exists(p):
-        return {}
-    try:
-        with open(p, "r", encoding="utf-8") as f:
-            return json.load(f) or {}
-    except Exception:
-        return {}
 
 
 # fields that make up a card, and where each can come from
-_CARD_FIELDS = ["gamertag", "twitter", "twitch", "youtube", "psn", "xbox",
-                "position", "team"]
 
 
-def _merge_one(discord_id, player_rec, coach_rec):
-    """Field-by-field: player value wins, coach fills the gaps."""
-    out = {"discord_id": discord_id}
-    # display name + avatar: prefer player (verified via login), else coach
-    out["display_name"] = (player_rec.get("discord_name")
-                           or coach_rec.get("display_name")
-                           or coach_rec.get("discord_tag") or "Unknown")
-    out["discord_tag"] = coach_rec.get("discord_tag") or player_rec.get("discord_name", "")
-    out["avatar"] = player_rec.get("avatar")
-    for f in _CARD_FIELDS:
-        pv = (player_rec.get(f) or "").strip() if isinstance(player_rec.get(f), str) else player_rec.get(f)
-        cv = (coach_rec.get(f) or "").strip() if isinstance(coach_rec.get(f), str) else coach_rec.get(f)
-        out[f] = pv or cv or ""
-    # provenance: who set the identity
-    out["source"] = "player" if player_rec else "coach"
-    return out
 
 
-def get_merged_players():
-    """Return {discord_id: merged_card} across both sources."""
-    players = _load_json("social_links.json")      # player-driven
-    coaches = _load_json("registrations.json")     # coach fallback
-    ids = set(players) | set(coaches)
-    merged = {}
-    for did in ids:
-        merged[did] = _merge_one(did, players.get(did, {}), coaches.get(did, {}))
-    return merged
 
 
-def render_merged_cards_v2():
-    st.subheader("\U0001f0cf Player Cards")
-    cards = get_merged_players()
-    if not cards:
-        st.info("No players yet. Players link their own profile via **Login with "
-                "Discord**; coaches can pre-register with `/qtcg register`.")
-        return
-
-    q = st.text_input("\U0001f50d Search players", key="mc_search")
-    rows = list(cards.values())
-    if q:
-        rows = [p for p in rows if q.lower() in
-                (p.get("display_name", "") + p.get("gamertag", "") +
-                 p.get("team", "")).lower()]
-    st.caption(f"{len(rows)} player(s)  \u00b7  \U0001f7e2 player-verified \u00b7 "
-               f"\u26aa coach-entered")
-
-    cols = st.columns(3)
-    for i, p in enumerate(sorted(rows, key=lambda x: x.get("display_name", ""))):
-        with cols[i % 3]:
-            dot = "\U0001f7e2" if p.get("source") == "player" else "\u26aa"
-            socials = []
-            if p.get("twitter"):
-                socials.append(f"<a href='https://x.com/{p['twitter']}' "
-                               f"target='_blank' style='color:#1DA1F2;'>X</a>")
-            if p.get("twitch"):
-                socials.append(f"<a href='https://twitch.tv/{p['twitch']}' "
-                               f"target='_blank' style='color:#9146FF;'>Twitch</a>")
-            if p.get("youtube"):
-                socials.append(f"<a href='https://youtube.com/@{p['youtube']}' "
-                               f"target='_blank' style='color:#FF0000;'>YT</a>")
-            social_html = " \u00b7 ".join(socials) if socials else \
-                "<span style='color:#666;'>no socials yet</span>"
-            pos = f" \u00b7 {p['position']}" if p.get("position") else ""
-            st.markdown(
-                f"<div style='background:#161b22;border:1px solid #30363d;"
-                f"border-radius:12px;padding:14px;margin-bottom:12px;'>"
-                f"<div style='color:#fff;font-size:16px;font-weight:800;'>"
-                f"{dot} {p.get('display_name','?')}</div>"
-                f"<div style='color:#8b949e;font-size:12px;margin-bottom:8px;'>"
-                f"{p.get('team','')}{pos}</div>"
-                f"<div style='color:#e6edf3;font-size:13px;'>\U0001f3ae "
-                f"<b>{p.get('gamertag') or '\u2014'}</b></div>"
-                f"<div style='color:#8b949e;font-size:12px;'>\U0001f4ac "
-                f"@{p.get('discord_tag','?')}</div>"
-                f"<div style='margin-top:8px;font-size:13px;'>{social_html}</div>"
-                f"</div>", unsafe_allow_html=True)
 
 
 
@@ -6172,28 +6128,13 @@ if view_mode == "🏠 League Home & Awards":
 
 
     def render_award_row(title, sorted_df, stat_col, label=None):
-        st.markdown(f"#### {title}")
-        if sorted_df.empty:
-            st.info("Not enough qualifying players yet.")
-            return
-        label = label or stat_col
-        cols = st.columns(3)
-        for i, (_, r) in enumerate(sorted_df.head(3).iterrows()):
-            medal = "🥇" if i == 0 else "🥈" if i == 1 else "🥉"
-            _img = player_card_uri(r['Player/Team'])
-            img_html = (f"<img src='{_img}' style='max-height:180px; max-width:100%; object-fit:contain; "
-                        f"border-radius:8px; margin-bottom:10px;'>" if _img else "")
-            with cols[i]:
-                st.markdown(
-                    f"<div class='award-card'>{img_html}<h3>{medal} {r['Player/Team']}</h3>"
-                    f"<p style='color:#aaa;'>{team_logo_html(r['Team'], px=18)}{r['Team']}</p>"
-                    f"<h2 style='color:#d4af37;'>{r[stat_col]:.1f} {label}</h2>"
-                    f"<p>{r['PTS']:.1f} PTS | {r['REB']:.1f} REB | {r['AST']:.1f} AST</p></div>",
-                    unsafe_allow_html=True)
-                if st.button(("★ Watching" if r['Player/Team'] in st.session_state.watchlist else "☆ Watch"),
-                             key=f"w_{title}_{i}", use_container_width=True):
-                    toggle_watch(r['Player/Team'])
-                    _rerun()
+        return _qv.award_row(
+            globals(),
+            title,
+            sorted_df,
+            stat_col,
+            label,
+        )
 
 
     a_tabs = st.tabs(["MVP", "DPOY", "Big Man", "6th Man", "Most Improved", "All-League"])
@@ -6648,7 +6589,7 @@ if view_mode == "🔬 Advanced Analytics Lab":
                     paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
                     height=560, legend_title_text="Player type",
                 )
-                st.plotly_chart(fig, use_container_width=True)
+                _qcl_chart(fig, use_container_width=True)
 
         with lab_tabs[2]:
             st.markdown("#### Category leaders")
@@ -7075,9 +7016,9 @@ if view_mode in ("🔬 Advanced Analytics Lab", "🌌 Player Galaxy"):
             </body>
             </html>
             """
-            components.html(galaxy_scene, height=700, scrolling=False)
+            _qcl_chart(chart, key="qcl_galaxy_visual_v1")
             st.caption(
-                "Scroll to zoom · drag to pan · hover a star for the player profile. "
+                "Use the toolbar to zoom · drag to pan · hover a star for stats. "
                 "Higher-ranked players orbit nearer the galactic core."
             )
 
@@ -7261,7 +7202,7 @@ elif view_mode == "🏢 Franchise Hub":
                     r2 = [norm(lg_avg['PPG'], mx['PPG']), norm(lg_avg['APG'], mx['APG']),
                           norm(lg_avg['RPG'], mx['RPG']), norm(lg_avg['DEF'], mx['DEF']),
                           norm(lg_avg['eFG%'], mx['eFG%'])]
-                    st.plotly_chart(draw_dynamic_radar(sel_team, r1, "League Avg", r2, cats, "Team Identity"),
+                    _qcl_chart(draw_dynamic_radar(sel_team, r1, "League Avg", r2, cats, "Team Identity"),
                                     use_container_width=True)
                 with sc2:
                     st.markdown("### 📈 Game-by-Game Margin")
@@ -7274,7 +7215,7 @@ elif view_mode == "🏢 Franchise Hub":
                                  labels={'Margin': 'Margin', 'G': 'Game'})
                     fig.update_layout(showlegend=False, height=380,
                                       paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)')
-                    st.plotly_chart(fig, use_container_width=True)
+                    _qcl_chart(fig, use_container_width=True)
 
 
             with tab_rot:
@@ -7393,7 +7334,7 @@ elif view_mode == "🔦 Player Spotlight":
             fig.add_hline(y=float(logs[metric].mean()), line_dash="dot", line_color="#888")
             fig.update_layout(template='plotly_dark', height=320, paper_bgcolor='rgba(0,0,0,0)',
                               plot_bgcolor='rgba(0,0,0,0)', margin=dict(l=10, r=10, t=30, b=10))
-            st.plotly_chart(fig, use_container_width=True)
+            _qcl_chart(fig, use_container_width=True)
 
 
         st.markdown("### 🔀 Splits")
@@ -7458,7 +7399,7 @@ elif view_mode == "🗃️ Full Player Database":
                          hover_data={"PTS": True, "REB": True, "AST": True, "DEF": True, "GP": True, "Team": False},
                          template="plotly_dark", title=f"League Landscape: {x_ax} vs Impact (PIE)")
         fig.update_layout(paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)')
-        st.plotly_chart(fig, use_container_width=True)
+        _qcl_chart(fig, use_container_width=True)
 
 
         st.markdown(f"### 📊 Master Roster — {len(view)} players")
@@ -7496,7 +7437,7 @@ elif view_mode == "⚔️ Head-to-Head Radar":
 
         cA, cB = st.columns([3, 2])
         with cA:
-            st.plotly_chart(draw_dynamic_radar(p1_sel, r1, p2_sel, r2, cats, "The 6-Tool Core"),
+            _qcl_chart(draw_dynamic_radar(p1_sel, r1, p2_sel, r2, cats, "The 6-Tool Core"),
                             use_container_width=True)
         with cB:
             st.markdown("#### Tale of the Tape")
@@ -7557,7 +7498,7 @@ elif view_mode == "🧪 Lineup Lab":
 
             r1, r2 = st.columns([3, 2])
             with r1:
-                st.plotly_chart(draw_dynamic_radar("Unit A", ra, "Unit B", rb, cats, "Unit vs Unit"),
+                _qcl_chart(draw_dynamic_radar("Unit A", ra, "Unit B", rb, cats, "Unit vs Unit"),
                                 use_container_width=True)
             with r2:
                 edge = la['PIE'] - lb['PIE']
@@ -7853,7 +7794,7 @@ elif view_mode == "🔮 Oracle Predictor":
                                       xaxis=dict(visible=False), yaxis=dict(visible=False),
                                       paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)',
                                       margin=dict(l=0, r=0, t=10, b=10))
-                    st.plotly_chart(fig, use_container_width=True)
+                    _qcl_chart(fig, use_container_width=True)
 
 
                     b1, b2, b3, b4 = st.columns(4)
@@ -7882,7 +7823,7 @@ elif view_mode == "🔮 Oracle Predictor":
                             mfig.add_vline(x=0, line_dash="dash", line_color=RED)
                             mfig.update_layout(paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)',
                                                showlegend=False)
-                            st.plotly_chart(mfig, use_container_width=True)
+                            _qcl_chart(mfig, use_container_width=True)
                         with dc2:
                             sfig = go.Figure()
                             sfig.add_trace(go.Histogram(x=res['s1'], name=t1_sel, marker_color=GOLD, opacity=0.7))
@@ -7890,7 +7831,7 @@ elif view_mode == "🔮 Oracle Predictor":
                             sfig.update_layout(barmode='overlay', template='plotly_dark',
                                                title="Score Distributions",
                                                paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)')
-                            st.plotly_chart(sfig, use_container_width=True)
+                            _qcl_chart(sfig, use_container_width=True)
 
 
                         blow = float((np.abs(res['margin']) >= 15).mean() * 100)
@@ -7932,7 +7873,7 @@ elif view_mode == "🔮 Oracle Predictor":
                                       color_discrete_map={t1_sel: GOLD, t2_sel: '#cc0000'})
                         mfig.update_layout(yaxis=dict(autorange="reversed"), height=380,
                                            paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)')
-                        st.plotly_chart(mfig, use_container_width=True)
+                        _qcl_chart(mfig, use_container_width=True)
                         dl(mvp, "⬇️ MVP odds CSV", "mvp_odds.csv", "dl_mvp")
 
 
@@ -8438,7 +8379,7 @@ if view_mode == "🔬 Advanced Analytics Lab":
             fig.add_hline(y=float(qd['Opp_PPP'].mean()), line_dash="dot", line_color="#555")
             fig.add_vline(x=float(qd['PPG'].mean()), line_dash="dot", line_color="#555")
             fig.update_layout(paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', height=520)
-            st.plotly_chart(fig, use_container_width=True)
+            _qcl_chart(fig, use_container_width=True)
 
 
     with lab[2]:
@@ -8481,7 +8422,7 @@ if view_mode == "🔬 Advanced Analytics Lab":
                              color=corr.values, color_continuous_scale='RdYlGn')
                 fig.update_layout(paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)',
                                   height=420, coloraxis_showscale=False)
-                st.plotly_chart(fig, use_container_width=True)
+                _qcl_chart(fig, use_container_width=True)
                 st.caption("Correlation, not causation — and with a small sample it moves fast.")
         else:
             st.info("Need at least 3 teams for correlation analysis.")
@@ -8622,7 +8563,6 @@ st.sidebar.caption("QCL HUB v3.3 • QSPN Analytics • Ball or Mute")
 # ═══════════════════════════════════════════════════════════════════════════
 #  PLAYER CARDS + DISCORD WIDGET  (added)
 # ═══════════════════════════════════════════════════════════════════════════
-QCL_GUILD_ID = "1406018430607298693"   # <- your Discord server id
 
 
 @st.cache_data(ttl=60)
@@ -8637,84 +8577,15 @@ def _hub_load_registrations():
         return {}
 
 
-@st.cache_data(ttl=60)
-def _hub_discord_widget(guild_id):
-    try:
-        r = _hub_requests.get(f"https://discord.com/api/guilds/{guild_id}/widget.json", timeout=6)
-        if r.status_code == 200:
-            return r.json()
-        if r.status_code == 403:
-            return {"_error": "Server Widget is off. Enable it in Server Settings -> Widget."}
-        return {"_error": f"Discord returned {r.status_code}."}
-    except Exception as e:
-        return {"_error": f"Couldn't reach Discord ({type(e).__name__})."}
 
 
 def render_merged_cards():
-    st.subheader("\U0001f0cf Player Cards")
-    regs = _hub_load_registrations()
-    if not regs:
-        st.info("No players registered yet. Coaches register players in Discord with "
-                "`/qtcg register`, and the cards appear here automatically.")
-        return
-    q = st.text_input("\U0001f50d Search players", key="pc_search")
-    players = list(regs.values())
-    if q:
-        players = [p for p in players if q.lower() in
-                   (p.get("display_name","")+p.get("gamertag","")+p.get("team","")).lower()]
-    st.caption(f"{len(players)} player(s)")
-    cols = st.columns(3)
-    for i, p in enumerate(sorted(players, key=lambda x: x.get("display_name",""))):
-        with cols[i % 3]:
-            socials = []
-            if p.get("twitter"):
-                socials.append(f"<a href='https://x.com/{p['twitter']}' target='_blank' style='color:#1DA1F2;'>X</a>")
-            if p.get("twitch"):
-                socials.append(f"<a href='https://twitch.tv/{p['twitch']}' target='_blank' style='color:#9146FF;'>Twitch</a>")
-            if p.get("youtube"):
-                socials.append(f"<a href='https://youtube.com/@{p['youtube']}' target='_blank' style='color:#FF0000;'>YT</a>")
-            social_html = " \u00b7 ".join(socials) if socials else "<span style='color:#666;'>no socials yet</span>"
-            pos = f" \u00b7 {p['position']}" if p.get("position") else ""
-            st.markdown(
-                f"<div style='background:#161b22;border:1px solid #30363d;border-radius:12px;"
-                f"padding:14px;margin-bottom:12px;'>"
-                f"<div style='color:#fff;font-size:17px;font-weight:800;'>{p.get('display_name','?')}</div>"
-                f"<div style='color:#8b949e;font-size:12px;margin-bottom:8px;'>{p.get('team','')}{pos}</div>"
-                f"<div style='color:#e6edf3;font-size:13px;'>\U0001f3ae <b>{p.get('gamertag','\u2014')}</b></div>"
-                f"<div style='color:#8b949e;font-size:12px;'>\U0001f4ac @{p.get('discord_tag','?')}</div>"
-                f"<div style='margin-top:8px;font-size:13px;'>{social_html}</div></div>",
-                unsafe_allow_html=True)
+    return _qv.profiles(
+        globals(),
+        key="merged",
+    )
 
 
-def render_discord_page():
-    st.subheader("\U0001f4ac Our Discord")
-    d = _hub_discord_widget(QCL_GUILD_ID)
-    if d.get("_error"):
-        st.info(d["_error"])
-        return
-    online = d.get("presence_count", 0)
-    members = d.get("members", [])
-    invite = d.get("instant_invite") or "https://discord.gg/"
-    c1, c2, c3 = st.columns([1,1,2])
-    c1.markdown(f"<div style='background:#5865F2;border-radius:12px;padding:16px;text-align:center;'>"
-                f"<div style='color:#fff;font-size:32px;font-weight:900;'>{online}</div>"
-                f"<div style='color:#dbe0ff;font-size:12px;'>ONLINE NOW</div></div>", unsafe_allow_html=True)
-    c2.markdown(f"<div style='background:#161b22;border:1px solid #30363d;border-radius:12px;padding:16px;text-align:center;'>"
-                f"<div style='color:#fff;font-size:32px;font-weight:900;'>{len(members)}</div>"
-                f"<div style='color:#8b949e;font-size:12px;'>SHOWN</div></div>", unsafe_allow_html=True)
-    c3.markdown(f"<div style='background:#161b22;border:1px solid #30363d;border-radius:12px;padding:16px;'>"
-                f"<div style='color:#fff;font-weight:800;'>\U0001f7e2 {d.get('name','Server')}</div>"
-                f"<a href='{invite}' target='_blank' style='color:#5865F2;font-weight:700;text-decoration:none;'>"
-                f"Join the Discord \u2192</a></div>", unsafe_allow_html=True)
-    if members:
-        chips = []
-        for m in members[:40]:
-            dot = {"online":"#3ba55d","idle":"#faa81a","dnd":"#ed4245"}.get(m.get("status","online"),"#747f8d")
-            chips.append(f"<span style='display:inline-block;background:#21262d;border-radius:14px;"
-                         f"padding:4px 10px;margin:3px;font-size:12px;color:#e6edf3;'>"
-                         f"<span style='color:{dot};'>\u25cf</span> {m.get('username','?')}</span>")
-        st.markdown("<div style='margin-top:12px;'>"+"".join(chips)+"</div>", unsafe_allow_html=True)
-        st.caption(f"Live from Discord \u00b7 refreshes each minute")
 
 
 if view_mode == "\U0001f0cf Player Cards" or view_mode == "🃏 Player Cards":
