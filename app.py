@@ -77,9 +77,13 @@ st.markdown("""
     <meta name="apple-mobile-web-app-title" content="QCL Hub">
     <meta name="theme-color" content="#5865F2">
     <meta name="mobile-web-app-capable" content="yes">
-    <style>@media (max-width:640px){header[data-testid="stHeader"]{height:0;}.block-container{padding-top:1rem;}}</style>
+    <style>
+        @media (max-width:640px) {
+            header[data-testid="stHeader"] {height:0;}
+            .block-container {padding-top:1rem;}
+        }
+    </style>
 """, unsafe_allow_html=True)
-
 
 SHEET_ID = "1rksLYUcXQJ03uTacfIBD6SRsvtH-IE6djqT-LINwcH4"
 QCL_RAW_BASE = "https://raw.githubusercontent.com/jburnett1291-dot/QCL/main"
