@@ -3830,16 +3830,6 @@ if view_mode == "Commissioner Desk":
     else:
         _render_commissioner_desk(_viewer)
     st.stop()
-if view_mode == "🔐 Admin Console":
-    _render_admin_console(
-        st=st,
-        user=_viewer,
-        config=_cfg,
-        http=_hub_requests,
-        stats_loader=load_data,
-    )
-    st.stop()
-    st.stop()
 if view_mode == "🗂 My QTCG Binder":
     render_qtcg_binder(current_user())
     st.stop()
@@ -4282,6 +4272,16 @@ def load_data():
         }
     except Exception as e:
         return f"{type(e).__name__}: {e}"
+
+if view_mode == "🔐 Admin Console":
+    _render_admin_console(
+        st=st,
+        user=_viewer,
+        config=_cfg,
+        http=_hub_requests,
+        stats_loader=load_data,
+    )
+    st.stop()
 
 
 
