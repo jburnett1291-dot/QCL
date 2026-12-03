@@ -1,876 +1,1471 @@
-"""Shared QCL themes, immersive charts, and a read-only tournament bracket."""
+"""
+QCL rotating Galaxy upgrade.
+
+Requires qcl_experience_base.py: a copy of the original qcl_experience.py.
+
+Preserves:
+    - Appearance settings and themes
+    - Existing non-Galaxy chart transformations
+    - Read-only tournament renderer
+
+Adds:
+    - Automatic Galaxy rotation
+    - Manual orbit and Pause / Resume
+    - Scroll / pinch zoom and dedicated zoom buttons
+    - Searchable player selection
+    - Persistent player statistics
+    - Expanded read-only player spotlight
+
+No player statistics or tournament results are modified.
+"""
 
 import hashlib
 import html
-import inspect
 import json
-import logging
 import math
 import random
 import re
-from pathlib import Path
 
 import plotly.graph_objects as go
+from plotly.offline import get_plotlyjs
+
 import streamlit as st
 import streamlit.components.v1 as components
 
-import qcl_graphs as original_graphs
+import qcl_experience_base as base
 
 
-ROOT = Path(__file__).resolve().parent
+# Preserve the public entry points used by the existing application.
+ROOT = base.ROOT
+PRESETS = base.PRESETS
+COLOR_FIELDS = base.COLOR_FIELDS
+FALLBACK = base.FALLBACK
 
-PRESETS = {
-    "christmas": {
-        "label": "Christmas Cosmos",
-        "bg": "#050b18",
-        "surface": "#101c30",
-        "surface2": "#15263c",
-        "text": "#f5f3e9",
-        "muted": "#a7b8ca",
-        "accent": "#f4cf76",
-        "secondary": "#8ce0f5",
-        "positive": "#69d4a5",
-        "negative": "#ff8c9c",
-        "nebula": "#305294",
-        "snow": True,
-        "lights": True,
-    },
-    "original": {
-        "label": "Original QCL",
-        "bg": "#090d15",
-        "surface": "#141d2c",
-        "surface2": "#1b2940",
-        "text": "#f3f6fc",
-        "muted": "#a1b2cb",
-        "accent": "#f4cf76",
-        "secondary": "#64d8ff",
-        "positive": "#63deb0",
-        "negative": "#ff8597",
-        "nebula": "#293e84",
-        "snow": False,
-        "lights": False,
-    },
-    "halloween": {
-        "label": "Halloween",
-        "bg": "#100a18",
-        "surface": "#21152d",
-        "surface2": "#302040",
-        "text": "#fff2e8",
-        "muted": "#b8a9c9",
-        "accent": "#ffb36b",
-        "secondary": "#bb9aff",
-        "positive": "#83d7a7",
-        "negative": "#ff8597",
-        "nebula": "#63339b",
-        "snow": False,
-        "lights": False,
-    },
-    "finals": {
-        "label": "Championship Finals",
-        "bg": "#100e08",
-        "surface": "#211d13",
-        "surface2": "#302918",
-        "text": "#fff7df",
-        "muted": "#c2b698",
-        "accent": "#ffd878",
-        "secondary": "#eee3bd",
-        "positive": "#76dca8",
-        "negative": "#ff8e98",
-        "nebula": "#695123",
-        "snow": False,
-        "lights": False,
-    },
-}
-
-COLOR_FIELDS = {
-    "bg", "surface", "surface2", "text", "muted",
-    "accent", "secondary", "positive", "negative", "nebula",
-}
-
-FALLBACK = {
-    "preset": "christmas",
-    "allow_viewer_override": True,
-    "effects": True,
-    "custom_colors": {},
-}
+esc = base.esc
+rgba = base.rgba
+read_config = base.read_config
+theme = base.theme
+install = base.install
+render = base.render
 
 
-def esc(value):
-    return html.escape(str(value if value is not None else ""), quote=True)
+def _plain(value):
+    """Strip presentation markup; browser output uses textContent."""
+    text = str(value if value is not None else "")
+    text = re.sub(r"<br\s*/?>", " · ", text, flags=re.IGNORECASE)
+    return html.unescape(re.sub(r"<[^>]*>", "", text)).strip()
 
 
-def rgba(color, alpha):
-    color = color.lstrip("#")
-    return "rgba({},{},{},{})".format(
-        int(color[0:2], 16),
-        int(color[2:4], 16),
-        int(color[4:6], 16),
-        alpha,
-    )
+def _display(value):
+    """Keep source values and formatting without guessing their units."""
+    if value is None:
+        return "—"
 
-
-def read_config():
-    config = dict(FALLBACK)
     try:
-        raw = json.loads((ROOT / "qcl_theme.json").read_text("utf-8"))
-        if not isinstance(raw, dict):
-            return config
-        if raw.get("preset") in PRESETS:
-            config["preset"] = raw["preset"]
-        for field in ("allow_viewer_override", "effects"):
-            if type(raw.get(field)) is bool:
-                config[field] = raw[field]
-        custom = raw.get("custom_colors", {})
-        if isinstance(custom, dict):
-            config["custom_colors"] = {
-                key: value
-                for key, value in custom.items()
-                if key in COLOR_FIELDS
-                and isinstance(value, str)
-                and re.fullmatch(r"#[0-9a-fA-F]{6}", value)
-            }
-    except (OSError, ValueError, TypeError):
+        if not isinstance(value, (str, bytes)):
+            if not math.isfinite(float(value)):
+                return "—"
+    except (TypeError, ValueError, OverflowError):
         pass
-    return config
+
+    return _plain(value) or "—"
 
 
-def theme():
-    config = read_config()
-    preset = config["preset"]
-    if config["allow_viewer_override"]:
-        choice = st.session_state.get("qcl_visual_theme")
-        if choice in PRESETS:
-            preset = choice
-    result = dict(PRESETS[preset])
-    # Custom colors apply to the configured default, not unrelated presets.
-    if preset == config["preset"]:
-        result.update(config["custom_colors"])
-    result["preset"] = preset
-    result["effects"] = (
-        config["effects"]
-        and not st.session_state.get("qcl_visual_low_effects", False)
+def _safe_json(text):
+    """Protect JSON embedded in an HTML script element."""
+    return (
+        text.replace("&", "\\u0026")
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
     )
-    return result
 
 
-def install():
-    """Call after the app's legacy CSS and before early route dispatch."""
-    config = read_config()
-
-    with st.sidebar.expander("Appearance", expanded=False):
-        if config["allow_viewer_override"]:
-            if st.session_state.get("qcl_visual_theme") not in PRESETS:
-                st.session_state["qcl_visual_theme"] = config["preset"]
-            st.selectbox(
-                "Theme",
-                list(PRESETS),
-                format_func=lambda key: PRESETS[key]["label"],
-                key="qcl_visual_theme",
-            )
-        else:
-            st.caption(PRESETS[config["preset"]]["label"])
-        st.checkbox(
-            "Low effects",
-            key="qcl_visual_low_effects",
-            help="Reduces decorative detail. Galaxy movement starts only when requested.",
-        )
-        st.caption("Your appearance selection applies only to this session.")
-
-    t = theme()
-    lights = ""
-    if t["lights"]:
-        lights = """
-        .qcl-season-lights {
-            position:fixed;left:0;right:0;top:0;height:13px;
-            z-index:999;pointer-events:none;
-            background:
-                radial-gradient(circle at 12px 6px,#ffdb8b 0 2px,
-                    rgba(255,219,139,.25) 3px,transparent 8px)
-                    0 0 / 54px 13px repeat-x,
-                radial-gradient(circle at 12px 6px,#8ce0f5 0 2px,
-                    rgba(140,224,245,.2) 3px,transparent 8px)
-                    27px 0 / 54px 13px repeat-x;
-        }
-        """
-
-    snow = ""
-    if t["snow"] and t["effects"]:
-        snow = """
-        .qcl-season-atmosphere::after {
-            content:"";position:absolute;inset:-180px 0 0;
-            opacity:.32;
-            background:
-                radial-gradient(circle,#fff 0 1px,transparent 2px)
-                    8px 12px / 137px 173px,
-                radial-gradient(circle,#b7e9ff 0 1px,transparent 2px)
-                    60px 50px / 211px 229px;
-            animation:qcl-season-snow 28s linear infinite;
-        }
-        @keyframes qcl-season-snow {
-            to {transform:translate3d(30px,173px,0)}
-        }
-        """
-
-    css = """
-    <style>
-    :root {
-        --qcl-bg:__BG__;--qcl-surface:__SURFACE__;
-        --qcl-surface-2:__SURFACE2__;--qcl-ink:__TEXT__;
-        --qcl-muted:__MUTED__;--qcl-accent:__ACCENT__;
-        --qcl-accent-soft:__ACCENT__;--qcl-positive:__POSITIVE__;
-        --qcl-negative:__NEGATIVE__;
-    }
-    .stApp {
-        background:
-            radial-gradient(ellipse at 78% 8%,__NEBULA__,transparent 52%),
-            radial-gradient(ellipse at 12% 75%,__SECONDARY_GLOW__,transparent 48%),
-            __BG__ !important;
-        color:__TEXT__ !important;
-    }
-    [data-testid="stSidebar"] {
-        background:__BG__ !important;
-    }
-    .qcl-season-atmosphere {
-        position:fixed;inset:0;pointer-events:none;z-index:0;
-        overflow:hidden;
-    }
-    .qcl-season-atmosphere::before {
-        content:"";position:absolute;inset:0;opacity:.35;
-        background:
-            radial-gradient(circle,#b8cfff 0 1px,transparent 1.5px)
-                17px 21px / 193px 181px,
-            radial-gradient(circle,#fff0c4 0 1px,transparent 1.5px)
-                43px 81px / 307px 263px;
-    }
-    [data-testid="stPlotlyChart"] {
-        background:
-            radial-gradient(ellipse at 0% 0%,__SECONDARY_GLOW__,transparent 60%),
-            linear-gradient(145deg,__SURFACE2__,__SURFACE__) !important;
-        border:1px solid __BORDER__ !important;
-        border-radius:22px !important;
-        box-shadow:0 16px 50px rgba(0,0,0,.25) !important;
-    }
-    .qv-face {
-        color:__TEXT__ !important;
-        background:
-            radial-gradient(ellipse at 5% 0%,__SECONDARY_GLOW__,transparent 60%),
-            linear-gradient(145deg,__SURFACE2__,__SURFACE__) !important;
-        border-color:__BORDER__ !important;
-    }
-    .qv-art {object-fit:contain !important;flex-shrink:0}
-    .qv-meta,.qv-note,.qv-hint {color:__MUTED__ !important}
-    .qv-stat-value {color:__TEXT__ !important}
-    .qv-links a {color:__SECONDARY__ !important}
-    .qv-card {filter:drop-shadow(0 12px 24px rgba(0,0,0,.15))}
-    .qv-card > summary:focus-visible {outline-color:__SECONDARY__}
-    __LIGHTS__
-    __SNOW__
-    @media(prefers-reduced-motion:reduce) {
-        .qcl-season-atmosphere::after,
-        .stApp::before,.stApp::after,.block-container,
-        [data-testid="stMetric"],.award-card,.metric-box,
-        .galaxy-percentile-track span,.qcl-tool-card::before {
-            animation:none !important;
-        }
-        .qv-inner {transition:none !important}
-    }
-    </style>
+def _players(source, t):
     """
-    values = {
-        **{key.upper(): value for key, value in t.items()
-           if key in COLOR_FIELDS},
-        "NEBULA": rgba(t["nebula"], .30),
-        "SECONDARY_GLOW": rgba(t["secondary"], .065),
-        "BORDER": rgba(t["secondary"], .18),
-        "LIGHTS": lights,
-        "SNOW": snow,
-    }
-    for key, value in values.items():
-        css = css.replace("__" + key + "__", str(value))
+    Read the existing Galaxy payload.
 
-    st.markdown(
-        css
-        + '<div class="qcl-season-atmosphere" aria-hidden="true"></div>'
-        + '<div class="qcl-season-lights" aria-hidden="true"></div>',
-        unsafe_allow_html=True,
-    )
+    Expected customdata order, matching the original module:
+        name, context, GP, PTS, PIE, TS%, hustle
+    """
+    records = []
 
-
-def galaxy(source, t):
-    """Convert the existing player-star payload into a true 3D scene."""
-    result = go.Figure()
-    count = 800 if t["effects"] else 140
-    rng = random.Random(2701)
-
-    # Distant, deterministic stars. No user data is serialized into scripts.
-    xs, ys, zs, sizes = [], [], [], []
-    for _ in range(count):
-        theta = rng.uniform(0, math.tau)
-        z = rng.uniform(-1, 1)
-        radius = rng.uniform(11, 24)
-        ring = math.sqrt(max(0, 1 - z * z))
-        xs.append(radius * ring * math.cos(theta))
-        ys.append(radius * ring * math.sin(theta))
-        zs.append(radius * z)
-        sizes.append(rng.choice([1, 1, 1, 2]))
-    result.add_trace(go.Scatter3d(
-        x=xs, y=ys, z=zs, mode="markers",
-        marker=dict(size=sizes, color="#bdccef", opacity=.60),
-        hoverinfo="skip", showlegend=False,
-        name="Distant stars",
-    ))
-
-    if t["effects"]:
-        # Low-opacity volumetric dust around spiral arms.
-        dx, dy, dz = [], [], []
-        for i in range(480):
-            radius = rng.uniform(.7, 7.8)
-            angle = (i % 4) * math.pi / 2 + radius * .96
-            angle += rng.gauss(0, .13)
-            dx.append(radius * math.cos(angle))
-            dy.append(radius * math.sin(angle))
-            dz.append(rng.gauss(0, .28))
-        result.add_trace(go.Scatter3d(
-            x=dx, y=dy, z=dz, mode="markers",
-            marker=dict(size=9, color=t["nebula"], opacity=.045),
-            hoverinfo="skip", showlegend=False,
-            name="Galactic dust",
-        ))
-
-    player_count = 0
     for trace in source.data:
         if trace.type not in {"scatter", "scattergl"}:
             continue
-        if trace.customdata is None or trace.x is None or trace.y is None:
+
+        if (
+            trace.customdata is None
+            or trace.x is None
+            or trace.y is None
+        ):
             continue
-        custom = list(trace.customdata)
-        xs, ys, zs, marker_sizes = [], [], [], []
-        source_sizes = trace.marker.size
-        for index, (x, y) in enumerate(zip(trace.x, trace.y)):
-            try:
-                x = float(x) / 1.35
-                y = float(y) / .78
-            except (TypeError, ValueError):
+
+        rows = list(trace.customdata)
+        sizes = trace.marker.size
+        trace_color = trace.marker.color
+
+        # Only use simple, validated colors in the isolated UI.
+        if (
+            not isinstance(trace_color, str)
+            or not re.fullmatch(
+                r"#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?",
+                trace_color,
+            )
+        ):
+            trace_color = t["secondary"]
+
+        for index, (raw_x, raw_y) in enumerate(zip(trace.x, trace.y)):
+            if index >= len(rows):
                 continue
-            identity = str(custom[index][0])
-            seed = int(hashlib.sha256(identity.encode()).hexdigest()[:12], 16)
-            local = random.Random(seed)
-            xs.append(x)
-            ys.append(y)
-            zs.append(local.uniform(-.55, .55))
+
+            row = rows[index]
+            if isinstance(row, (str, bytes)):
+                continue
+
             try:
-                size = float(source_sizes[index])
-            except (TypeError, IndexError, KeyError):
-                size = 16
-            marker_sizes.append(max(4, min(11, size * .29)))
+                row = list(row)
+                x = float(raw_x) / 1.35
+                y = float(raw_y) / .78
+            except (TypeError, ValueError, OverflowError):
+                continue
 
-        if len(xs) != len(custom):
-            # Keep hover data aligned; malformed traces are left out.
-            continue
-        player_count += len(xs)
-        color = trace.marker.color
-        if not isinstance(color, str):
-            color = t["secondary"]
+            if (
+                len(row) < 7
+                or not math.isfinite(x)
+                or not math.isfinite(y)
+            ):
+                continue
 
-        if t["effects"]:
-            result.add_trace(go.Scatter3d(
-                x=xs, y=ys, z=zs, mode="markers",
-                marker=dict(
-                    size=[size * 1.9 for size in marker_sizes],
-                    color=color, opacity=.07,
-                ),
-                hoverinfo="skip", showlegend=False,
-            ))
+            name = _plain(row[0]) or "Unnamed player"
+            context = _plain(row[1])
+            group = _plain(trace.name)
 
-        result.add_trace(go.Scatter3d(
-            x=xs, y=ys, z=zs, customdata=custom,
-            mode="markers", name=trace.name,
-            marker=dict(
-                size=marker_sizes, color=color, opacity=.96,
-                line=dict(color="rgba(255,255,255,.7)", width=.5),
-            ),
-            hovertemplate=(
-                "<b>%{customdata[0]}</b><br>%{customdata[1]}"
-                "<br>GP %{customdata[2]} · PTS %{customdata[3]}"
-                "<br>PIE %{customdata[4]} · TS% %{customdata[5]}"
-                "<br>Hustle %{customdata[6]}"
-                "<extra>%{fullData.name}</extra>"
-            ),
-        ))
+            identity = name + "|" + context
+            seed = int(
+                hashlib.sha256(identity.encode("utf-8")).hexdigest()[:12],
+                16,
+            )
+            local = random.Random(seed)
 
-    for size, opacity, color in (
-        (48, .035, t["secondary"]),
-        (25, .08, t["accent"]),
-        (9, .85, "#fff0c8"),
-    ):
-        result.add_trace(go.Scatter3d(
-            x=[0], y=[0], z=[0], mode="markers",
-            marker=dict(size=size, color=color, opacity=opacity),
-            hoverinfo="skip", showlegend=False,
-        ))
+            try:
+                if sizes is None:
+                    size = 16.0
+                else:
+                    try:
+                        candidate = sizes[index]
+                    except (TypeError, IndexError, KeyError):
+                        candidate = sizes
+                    size = float(candidate)
 
-    eye = dict(x=1.35, y=1.35, z=.92)
-    axis = dict(
-        visible=False, showbackground=False, showgrid=False,
-        zeroline=False, range=[-13, 13],
+                if not math.isfinite(size):
+                    size = 16.0
+            except (TypeError, ValueError, OverflowError):
+                size = 16.0
+
+            records.append({
+                "id": len(records),
+                "name": name,
+                "context": context,
+                "group": group,
+                "gp": _display(row[2]),
+                "pts": _display(row[3]),
+                "pie": _display(row[4]),
+                "ts": _display(row[5]),
+                "hustle": _display(row[6]),
+                "x": x,
+                "y": y,
+                "z": local.uniform(-.55, .55),
+                "size": max(7, min(13, size * .34)),
+                "color": trace_color,
+            })
+
+    return records
+
+
+def galaxy(source, t):
+    """Build a true 3D Galaxy with selectable player stars."""
+    records = _players(source, t)
+    fig = go.Figure()
+    rng = random.Random(2701)
+
+    extent = max(
+        [
+            abs(player[axis])
+            for player in records
+            for axis in ("x", "y")
+        ] or [6]
     )
-    result.update_layout(
-        title=source.layout.title.to_plotly_json(),
-        height=700,
-        scene=dict(
-            xaxis=axis, yaxis=axis, zaxis=axis,
-            aspectmode="cube",
-            bgcolor=t["bg"],
-            dragmode="orbit",
-            camera=dict(eye=eye, up=dict(x=0, y=0, z=1)),
+    span = max(3, extent * 1.18)
+
+    # Decorative stars.
+    star_x, star_y, star_z, star_sizes = [], [], [], []
+
+    for _ in range(440 if t["effects"] else 70):
+        theta = rng.uniform(0, math.tau)
+        height = rng.uniform(-1, 1)
+        radius = rng.uniform(span * .85, span * 1.7)
+        ring = math.sqrt(max(0, 1 - height * height))
+
+        star_x.append(radius * ring * math.cos(theta))
+        star_y.append(radius * ring * math.sin(theta))
+        star_z.append(radius * height)
+        star_sizes.append(rng.choice([1, 1, 1, 2]))
+
+    fig.add_trace(go.Scatter3d(
+        x=star_x,
+        y=star_y,
+        z=star_z,
+        mode="markers",
+        marker=dict(
+            size=star_sizes,
+            color=t["muted"],
+            opacity=.35,
         ),
-        margin=dict(l=0, r=0, t=60, b=100),
-        legend=dict(orientation="h"),
-        uirevision="qcl-galaxy-3d-v1",
-    )
-
-    # Camera-only animation; player positions and values stay unchanged.
-    # Nothing auto-starts. Users explicitly request motion.
-    if t["effects"]:
-        frames = []
-        for index in range(72):
-            angle = math.tau * index / 72
-            frames.append(go.Frame(
-                name=f"orbit-{index}",
-                layout=go.Layout(scene=dict(camera=dict(
-                    eye=dict(
-                        x=1.9 * math.cos(angle),
-                        y=1.9 * math.sin(angle),
-                        z=.92,
-                    ),
-                    up=dict(x=0, y=0, z=1),
-                ))),
-            ))
-        result.frames = frames
-
-    buttons = []
-    if t["effects"]:
-        buttons.extend([
-            dict(
-                label="Orbit", method="animate",
-                args=[None, dict(
-                    frame=dict(duration=120, redraw=False),
-                    transition=dict(duration=120),
-                    fromcurrent=True,
-                    mode="immediate",
-                )],
-            ),
-            dict(
-                label="Pause", method="animate",
-                args=[[None], dict(
-                    mode="immediate",
-                    frame=dict(duration=0, redraw=False),
-                    transition=dict(duration=0),
-                )],
-            ),
-        ])
-    buttons.append(dict(
-        label="Reset view", method="relayout",
-        args=[{"scene.camera": {
-            "eye": eye, "up": dict(x=0, y=0, z=1),
-        }}],
+        hoverinfo="skip",
+        showlegend=False,
+        name="Distant stars",
     ))
-    result.update_layout(updatemenus=[dict(
-        type="buttons", direction="right", showactive=False,
-        x=0, y=1.08, xanchor="left",
-        bgcolor=t["surface2"], bordercolor=rgba(t["secondary"], .25),
-        font=dict(color=t["text"]), buttons=buttons,
-    )])
-    return result
 
+    # Spiral nebula dust.
+    if t["effects"]:
+        dust_x, dust_y, dust_z = [], [], []
 
-def chart(figure, *args, **kwargs):
-    """Drop-in replacement for the existing shared chart entry point."""
-    t = theme()
-    source = go.Figure(figure)
-    title = str(source.layout.title.text or "")
-    is_galaxy = "Player Galaxy" in title
-    strip = (source.layout.height or 450) <= 160
+        for index in range(300):
+            radius = rng.uniform(.15, .88) * span
+            angle = (
+                (index % 4) * math.pi / 2
+                + radius / span * 6
+                + rng.gauss(0, .14)
+            )
 
-    if is_galaxy:
-        fig = galaxy(source, t)
-    else:
-        # Retain the existing project's presentation transformations.
-        fig = original_graphs._comparison(source)
-        fig = original_graphs._distribution(fig)
-        fig = original_graphs._spotlight(fig)
+            dust_x.append(radius * math.cos(angle))
+            dust_y.append(radius * math.sin(angle))
+            dust_z.append(rng.gauss(0, span * .035))
+
+        fig.add_trace(go.Scatter3d(
+            x=dust_x,
+            y=dust_y,
+            z=dust_z,
+            mode="markers",
+            marker=dict(
+                size=9,
+                color=t["nebula"],
+                opacity=.06,
+            ),
+            hoverinfo="skip",
+            showlegend=False,
+            name="Nebula",
+        ))
+
+    # Central glow.
+    for size, opacity, color in (
+        (42, .045, t["secondary"]),
+        (23, .10, t["accent"]),
+        (7, .85, "#fff0c8"),
+    ):
+        fig.add_trace(go.Scatter3d(
+            x=[0],
+            y=[0],
+            z=[0],
+            mode="markers",
+            marker=dict(size=size, color=color, opacity=opacity),
+            hoverinfo="skip",
+            showlegend=False,
+            name="Galactic core",
+        ))
+
+    player_trace = len(fig.data)
+
+    fig.add_trace(go.Scatter3d(
+        x=[p["x"] for p in records],
+        y=[p["y"] for p in records],
+        z=[p["z"] for p in records],
+        customdata=[p["id"] for p in records],
+        text=[html.escape(p["name"]) for p in records],
+        mode="markers",
+        marker=dict(
+            size=[p["size"] for p in records],
+            color=[p["color"] for p in records],
+            opacity=.97,
+            line=dict(
+                color="rgba(255,255,255,.75)",
+                width=.7,
+            ),
+        ),
+        hovertemplate=(
+            "<b>%{text}</b>"
+            "<br>Click to pin player stats"
+            "<extra></extra>"
+        ),
+        showlegend=False,
+        name="Players",
+    ))
+
+    selection_trace = len(fig.data)
+
+    fig.add_trace(go.Scatter3d(
+        x=[],
+        y=[],
+        z=[],
+        text=[],
+        mode="markers+text",
+        textposition="top center",
+        textfont=dict(color=t["text"], size=13),
+        marker=dict(
+            size=21,
+            color=t["accent"],
+            opacity=.8,
+            symbol="circle-open",
+            line=dict(color=t["accent"], width=3),
+        ),
+        hoverinfo="skip",
+        showlegend=False,
+        name="Selected player",
+    ))
+
+    axis = dict(
+        visible=False,
+        showbackground=False,
+        showgrid=False,
+        zeroline=False,
+        range=[-span, span],
+    )
 
     fig.update_layout(
-        template="plotly_dark",
         autosize=True,
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)",
+        paper_bgcolor=t["bg"],
+        plot_bgcolor=t["bg"],
+        margin=dict(l=0, r=0, t=0, b=0),
+        showlegend=False,
         font=dict(
             family="Inter, system-ui, sans-serif",
-            size=12, color=t["text"],
+            color=t["text"],
         ),
-        colorway=[
-            t["accent"], t["secondary"], t["positive"],
-            "#b7a1ff", t["negative"], "#ffb879",
-        ],
         hoverlabel=dict(
             bgcolor=t["surface2"],
             bordercolor=t["secondary"],
             font=dict(color=t["text"], size=13),
-            namelength=-1,
         ),
-        title=dict(font=dict(color=t["text"], size=18)),
-        legend=dict(
-            font=dict(color=t["muted"], size=11),
-            bgcolor="rgba(0,0,0,0)",
+        scene=dict(
+            xaxis=dict(axis),
+            yaxis=dict(axis),
+            zaxis=dict(axis),
+            aspectmode="cube",
+            bgcolor=t["bg"],
+            dragmode="orbit",
+            camera=dict(
+                eye=dict(x=1.35, y=1.35, z=.92),
+                center=dict(x=0, y=0, z=0),
+                up=dict(x=0, y=0, z=1),
+            ),
+        ),
+        uirevision="qcl-rotating-galaxy-v3",
+        meta=dict(
+            players=records,
+            player_trace=player_trace,
+            selection_trace=selection_trace,
+            effects=bool(t["effects"]),
+            title=_plain(source.layout.title.text) or "Player Galaxy",
         ),
     )
-    fig.layout.width = None
+    return fig
 
-    if not is_galaxy:
-        if not strip:
-            fig.update_layout(
-                height=max(400, int(fig.layout.height or 460)),
-                margin=dict(l=18, r=20, t=65 if title else 25, b=85),
-                legend=dict(
-                    orientation="h", x=0, y=-.18,
-                    xanchor="left", yanchor="top",
-                ),
-            )
-        fig.update_xaxes(
-            automargin=True,
-            gridcolor=rgba(t["secondary"], .075),
-            tickfont=dict(color=t["muted"]),
-            title_font=dict(color=t["muted"]),
-        )
-        fig.update_yaxes(
-            automargin=True,
-            gridcolor=rgba(t["secondary"], .075),
-            zerolinecolor=rgba(t["secondary"], .18),
-            tickfont=dict(color=t["muted"]),
-            title_font=dict(color=t["muted"]),
-        )
 
-    if fig.layout.uirevision is None:
-        identity = str(kwargs.get("key") or title or "qcl-chart")
-        fig.layout.uirevision = hashlib.sha256(identity.encode()).hexdigest()[:16]
-
-    config = {
-        "displaylogo": False,
-        "responsive": True,
-        "displayModeBar": False if strip else "hover",
-        "scrollZoom": False,
-        "toImageButtonOptions": {
-            "format": "png", "filename": "qcl-analytics", "scale": 2,
-        },
+GALAXY_DOCUMENT = r"""
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root {
+    --bg:__BG__;
+    --surface:__SURFACE__;
+    --surface2:__SURFACE2__;
+    --ink:__TEXT__;
+    --muted:__MUTED__;
+    --accent:__ACCENT__;
+    --secondary:__SECONDARY__;
+    --line:__BORDER__;
+}
+* { box-sizing:border-box }
+html,body {
+    margin:0;
+    color:var(--ink);
+    background:transparent;
+    font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;
+}
+button,input,select { font:inherit }
+button {
+    min-height:42px;
+    padding:9px 13px;
+    color:var(--ink);
+    background:var(--surface2);
+    border:1px solid var(--line);
+    border-radius:11px;
+    cursor:pointer;
+}
+button:hover { border-color:var(--secondary) }
+button:disabled { opacity:.45;cursor:not-allowed }
+button:focus-visible,input:focus-visible,select:focus-visible {
+    outline:2px solid var(--secondary);
+    outline-offset:3px;
+}
+button.primary {
+    background:var(--accent);
+    color:var(--bg);
+    border-color:var(--accent);
+    font-weight:800;
+}
+[hidden] { display:none!important }
+.shell {
+    overflow:hidden;
+    border:1px solid var(--line);
+    border-radius:22px;
+    background:var(--bg);
+}
+.header {
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:16px;
+    padding:20px;
+    background:linear-gradient(135deg,var(--surface2),var(--surface));
+    border-bottom:1px solid var(--line);
+}
+.kicker {
+    margin:0 0 7px;
+    color:var(--accent);
+    font-size:10px;
+    font-weight:800;
+    letter-spacing:.15em;
+    text-transform:uppercase;
+}
+h1,h2,h3,p { margin-top:0 }
+h1 { margin-bottom:5px;font-size:24px;letter-spacing:-.04em }
+h2 { margin-bottom:8px;font-size:25px;overflow-wrap:anywhere }
+h3 { font-size:16px }
+.muted { color:var(--muted);font-size:12px;line-height:1.65 }
+.header .muted { margin-bottom:0 }
+.badge {
+    display:inline-block;
+    padding:6px 10px;
+    border:1px solid var(--line);
+    border-radius:999px;
+    color:var(--secondary);
+    font-size:11px;
+    overflow-wrap:anywhere;
+}
+.workspace {
+    display:grid;
+    grid-template-columns:minmax(0,1fr) 310px;
+}
+.scene { min-width:0 }
+.controls {
+    display:flex;
+    flex-wrap:wrap;
+    align-items:center;
+    gap:7px;
+    padding:12px;
+}
+.controls button { font-size:12px }
+#motion {
+    padding:0 15px 8px;
+    margin:0;
+    font-size:11px;
+    color:var(--secondary);
+}
+#plot { width:100%;height:480px }
+.help { padding:0 16px 16px;margin:0 }
+.sidebar {
+    padding:20px;
+    border-left:1px solid var(--line);
+    background:var(--surface);
+    min-width:0;
+}
+label {
+    display:block;
+    font-size:11px;
+    color:var(--muted);
+    margin-bottom:7px;
+}
+input,select {
+    width:100%;
+    min-height:43px;
+    padding:10px;
+    color:var(--ink);
+    background:var(--bg);
+    border:1px solid var(--line);
+    border-radius:10px;
+}
+select { margin-top:8px }
+#matches { margin:8px 0 18px;font-size:11px;color:var(--muted) }
+.empty {
+    padding:20px 14px;
+    border:1px dashed var(--line);
+    border-radius:14px;
+}
+.empty p { margin-bottom:0 }
+.identity {
+    padding-top:17px;
+    border-top:1px solid var(--line);
+}
+.avatar {
+    display:grid;
+    place-items:center;
+    width:54px;
+    height:60px;
+    margin-bottom:12px;
+    border:1px solid var(--line);
+    border-radius:15px;
+    color:var(--accent);
+    background:var(--surface2);
+    font-size:22px;
+    font-weight:850;
+}
+.context { white-space:pre-line;overflow-wrap:anywhere }
+.metrics {
+    display:grid;
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    gap:9px;
+    margin:15px 0;
+}
+.metric {
+    min-width:0;
+    padding:12px;
+    border:1px solid var(--line);
+    border-radius:12px;
+    background:var(--bg);
+}
+.metric dt {
+    color:var(--muted);
+    font-size:10px;
+    letter-spacing:.08em;
+    margin-bottom:7px;
+}
+.metric dd {
+    margin:0;
+    font-size:23px;
+    font-weight:800;
+    letter-spacing:-.04em;
+    overflow-wrap:anywhere;
+}
+.actions { display:grid;gap:8px }
+.footer {
+    padding:12px 17px;
+    border-top:1px solid var(--line);
+    color:var(--muted);
+    font-size:11px;
+    line-height:1.65;
+}
+#dialog {
+    position:fixed;
+    inset:0;
+    z-index:50;
+    display:flex;
+    justify-content:center;
+    align-items:center;
+    padding:16px;
+    background:rgba(0,0,0,.78);
+}
+.profile {
+    width:100%;
+    max-width:850px;
+    max-height:calc(100vh - 32px);
+    overflow:auto;
+    border:1px solid var(--line);
+    border-radius:22px;
+    background:var(--surface);
+    box-shadow:0 30px 90px rgba(0,0,0,.5);
+}
+.profile-nav {
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:14px;
+    padding:14px 20px;
+    border-bottom:1px solid var(--line);
+}
+.profile-nav .kicker { margin:0 }
+.hero {
+    display:flex;
+    align-items:center;
+    gap:22px;
+    padding:28px;
+    background:
+        radial-gradient(ellipse at 100% 0%,__GLOW__,transparent 65%),
+        var(--surface2);
+}
+.hero .avatar {
+    flex-shrink:0;
+    width:105px;
+    height:125px;
+    margin:0;
+    font-size:38px;
+    background:var(--bg);
+    border-radius:20px;
+}
+.hero h2 { font-size:35px;letter-spacing:-.04em }
+.hero p { margin-bottom:8px }
+.profile-body { padding:24px }
+.profile .metrics {
+    grid-template-columns:repeat(4,minmax(0,1fr));
+    margin-top:0;
+}
+.tabs {
+    display:flex;
+    gap:8px;
+    padding:8px 0 17px;
+    margin-bottom:20px;
+    border-bottom:1px solid var(--line);
+}
+.tabs button[aria-selected="true"] {
+    color:var(--bg);
+    background:var(--accent);
+    border-color:var(--accent);
+    font-weight:800;
+}
+.story {
+    padding-left:15px;
+    border-left:3px solid var(--accent);
+}
+.story p { color:var(--muted);font-size:14px;line-height:1.8 }
+.details { margin:0 }
+.detail {
+    display:flex;
+    justify-content:space-between;
+    gap:20px;
+    padding:13px 0;
+    border-bottom:1px solid var(--line);
+}
+.detail dt { color:var(--muted);font-size:13px }
+.detail dd {
+    margin:0;
+    text-align:right;
+    font-size:15px;
+    font-weight:750;
+    overflow-wrap:anywhere;
+}
+#error {
+    margin:12px;
+    padding:15px;
+    border:1px solid var(--line);
+    border-radius:12px;
+}
+@media(max-width:740px) {
+    .workspace { grid-template-columns:1fr }
+    .header { padding:16px }
+    h1 { font-size:21px }
+    .sidebar {
+        border-left:0;
+        border-top:1px solid var(--line);
+        padding:17px;
     }
-    config.update(kwargs.pop("config", {}) or {})
-    kwargs["theme"] = None
-    stretch = kwargs.pop("use_container_width", True)
-    parameters = inspect.signature(st.plotly_chart).parameters
-    if "width" in parameters:
-        kwargs.setdefault("width", "stretch" if stretch else "content")
+    #plot { height:340px }
+    .hero { gap:15px;padding:20px }
+    .hero .avatar { width:70px;height:85px;font-size:28px }
+    .hero h2 { font-size:26px }
+    .profile-body { padding:18px }
+    .profile .metrics { grid-template-columns:repeat(2,minmax(0,1fr)) }
+}
+@media(prefers-reduced-motion:reduce) {
+    * { scroll-behavior:auto!important }
+}
+</style>
+</head>
+<body>
+<main class="shell" id="main">
+    <header class="header">
+        <div>
+            <p class="kicker">QCL · Player discovery</p>
+            <h1 id="title">Player Galaxy</h1>
+            <p class="muted">Explore the stars. Pin a player. Keep the stats in view.</p>
+        </div>
+        <span class="badge" id="player-count"></span>
+    </header>
+
+    <div class="workspace">
+        <section class="scene" aria-label="Interactive player Galaxy">
+            <div class="controls">
+                <button id="rotate" type="button">Pause</button>
+                <button id="orbit" type="button" aria-pressed="true">Orbit</button>
+                <button id="pan" type="button" aria-pressed="false">Pan</button>
+                <button id="zoom-in" type="button">Zoom in</button>
+                <button id="zoom-out" type="button">Zoom out</button>
+                <button id="reset" type="button">Reset view</button>
+            </div>
+            <p id="motion" role="status" aria-live="polite"></p>
+            <div id="error" class="muted" hidden></div>
+            <div id="plot"></div>
+            <p class="help muted">
+                Drag to orbit · scroll or pinch to zoom · click a player to pin stats.
+                Dragging or zooming pauses rotation; choose Resume to rotate again.
+            </p>
+        </section>
+
+        <aside class="sidebar" aria-label="Player selection and pinned statistics">
+            <label for="search">Find a player</label>
+            <input
+                id="search"
+                type="search"
+                placeholder="Search name, context, or group"
+                autocomplete="off"
+            >
+            <label for="picker" style="margin-top:12px">Select player</label>
+            <select id="picker"></select>
+            <p id="matches" role="status"></p>
+
+            <div id="empty" class="empty">
+                <h3>Choose your star</h3>
+                <p class="muted">
+                    Click a player in the Galaxy or select a name above.
+                    Their stats stay here while the Galaxy rotates.
+                </p>
+            </div>
+
+            <section id="selected" hidden aria-label="Pinned player">
+                <div class="identity">
+                    <div class="avatar" id="initials" aria-hidden="true"></div>
+                    <p class="kicker">Pinned player</p>
+                    <h2 id="name"></h2>
+                    <p class="muted context" id="context"></p>
+                    <span class="badge" id="group"></span>
+                </div>
+                <dl class="metrics" id="mini-stats"></dl>
+                <div class="actions">
+                    <button id="open" class="primary" type="button">
+                        Open player spotlight
+                    </button>
+                    <button id="clear" type="button">Clear selection</button>
+                </div>
+            </section>
+        </aside>
+    </div>
+
+    <footer class="footer">
+        Positions visualize the source chart's selected ranking—not a new
+        basketball statistic. Values use the existing Galaxy payload.
+        This is a read-only view.
+    </footer>
+</main>
+
+<div id="dialog" hidden>
+    <section
+        class="profile"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="profile-name"
+    >
+        <div class="profile-nav">
+            <p class="kicker">QCL · Player spotlight</p>
+            <button id="close" type="button">Back to Galaxy</button>
+        </div>
+        <div class="hero">
+            <div class="avatar" id="profile-initials" aria-hidden="true"></div>
+            <div style="min-width:0">
+                <p class="kicker">Player dossier</p>
+                <h2 id="profile-name"></h2>
+                <p class="muted context" id="profile-context"></p>
+                <span class="badge" id="profile-group"></span>
+            </div>
+        </div>
+        <div class="profile-body">
+            <dl class="metrics" id="profile-metrics"></dl>
+
+            <div class="tabs" role="tablist" aria-label="Player spotlight sections">
+                <button
+                    id="overview-tab"
+                    type="button"
+                    role="tab"
+                    aria-selected="true"
+                    aria-controls="overview-panel"
+                >Overview</button>
+                <button
+                    id="stats-tab"
+                    type="button"
+                    role="tab"
+                    aria-selected="false"
+                    aria-controls="stats-panel"
+                    tabindex="-1"
+                >Stats</button>
+            </div>
+
+            <section
+                id="overview-panel"
+                role="tabpanel"
+                aria-labelledby="overview-tab"
+            >
+                <div class="story">
+                    <h3>Player snapshot</h3>
+                    <p id="snapshot"></p>
+                </div>
+                <p class="muted">
+                    This spotlight uses the statistics already supplied by the
+                    Galaxy. It does not invent awards, scouting grades, or
+                    additional profile information.
+                </p>
+            </section>
+
+            <section
+                id="stats-panel"
+                role="tabpanel"
+                aria-labelledby="stats-tab"
+                hidden
+            >
+                <dl class="details" id="all-stats"></dl>
+                <p class="muted" style="margin-top:16px">
+                    Source formatting is preserved. PTS and percentage fields
+                    are not recalculated or assigned new units.
+                </p>
+            </section>
+        </div>
+    </section>
+</div>
+
+<script id="figure-data" type="application/json">__FIGURE__</script>
+<script>__PLOTLY__</script>
+<script>
+(() => {
+    "use strict";
+
+    const $ = id => document.getElementById(id);
+    const figure = JSON.parse($("figure-data").textContent);
+    const meta = figure.layout.meta;
+    const players = meta.players;
+    const plot = $("plot");
+    const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+    const initialCamera = JSON.parse(
+        JSON.stringify(figure.layout.scene.camera)
+    );
+
+    let camera = JSON.parse(JSON.stringify(initialCamera));
+    let selected = null;
+    let rotating = Boolean(meta.effects) && !motionQuery.matches;
+    let updating = false;
+    let disposed = false;
+    let lastFrame = 0;
+    let previousFrame = 0;
+    let returnFocus = null;
+    let interactionStart = null;
+    let interactionWasRotating = false;
+    let interactionMoved = false;
+    let resumeAfterClick = false;
+
+    const fields = [
+        ["GP", "gp"],
+        ["PTS", "pts"],
+        ["PIE", "pie"],
+        ["TS%", "ts"],
+        ["HUSTLE", "hustle"]
+    ];
+
+    function text(id, value) {
+        $(id).textContent = value == null ? "" : String(value);
+    }
+
+    function initials(name) {
+        return name.trim().split(/\s+/).slice(0, 2)
+            .map(word => Array.from(word)[0] || "")
+            .join("").toUpperCase();
+    }
+
+    function motionAllowed() {
+        return Boolean(meta.effects) && !motionQuery.matches;
+    }
+
+    function updateMotion() {
+        $("rotate").disabled = !motionAllowed();
+        $("rotate").textContent = rotating ? "Pause" : "Resume";
+        $("rotate").setAttribute("aria-pressed", String(rotating));
+
+        text(
+            "motion",
+            !meta.effects
+                ? "Low effects: automatic rotation is off. Manual orbit is available."
+                : motionQuery.matches
+                    ? "Reduced motion: automatic rotation is off. Manual orbit is available."
+                    : rotating
+                        ? "Rotating Galaxy · player stats remain pinned"
+                        : "Rotation paused · choose Resume to continue"
+        );
+    }
+
+    function pause() {
+        rotating = false;
+        resumeAfterClick = false;
+        updateMotion();
+    }
+
+    function mergeCamera(next) {
+        if (!next) return;
+        for (const key of ["eye", "center", "up"]) {
+            if (next[key]) {
+                camera[key] = {...camera[key], ...next[key]};
+            }
+        }
+        if (next.projection) {
+            camera.projection = {...next.projection};
+        }
+    }
+
+    async function setCamera(next) {
+        if (updating || disposed) return;
+        updating = true;
+        camera = JSON.parse(JSON.stringify(next));
+
+        try {
+            await Plotly.relayout(plot, {"scene.camera": camera});
+        } finally {
+            updating = false;
+        }
+    }
+
+    function metrics(target, player, entries) {
+        const container = $(target);
+        container.replaceChildren();
+
+        for (const [label, key] of entries) {
+            const cell = document.createElement("div");
+            cell.className = "metric";
+
+            const dt = document.createElement("dt");
+            dt.textContent = label;
+
+            const dd = document.createElement("dd");
+            dd.textContent = player[key];
+
+            cell.append(dt, dd);
+            container.append(cell);
+        }
+    }
+
+    function filterPlayers() {
+        const query = $("search").value.trim().toLowerCase();
+        const matched = players.filter(player => (
+            player.name + " " + player.context + " " + player.group
+        ).toLowerCase().includes(query));
+
+        const picker = $("picker");
+        picker.replaceChildren();
+
+        const prompt = document.createElement("option");
+        prompt.value = "";
+        prompt.textContent = matched.length
+            ? "Choose a player…"
+            : "No matching players";
+        picker.append(prompt);
+
+        const sorted = [...matched].sort((a, b) =>
+            a.name.localeCompare(b.name)
+        );
+
+        for (const player of sorted) {
+            const option = document.createElement("option");
+            option.value = String(player.id);
+            option.textContent = player.name + (
+                player.context ? " · " + player.context : ""
+            );
+            picker.append(option);
+        }
+
+        if (
+            selected !== null
+            && matched.some(player => player.id === selected)
+        ) {
+            picker.value = String(selected);
+        }
+
+        text("matches", `${matched.length} of ${players.length} players`);
+    }
+
+    function selectPlayer(id) {
+        const player = players.find(item => item.id === id);
+        if (!player) return;
+
+        selected = id;
+        $("empty").hidden = true;
+        $("selected").hidden = false;
+
+        text("initials", initials(player.name));
+        text("name", player.name);
+        text("context", player.context || "No additional context supplied");
+        text("group", player.group || "Galaxy player");
+
+        metrics("mini-stats", player, fields);
+
+        // Selection does not change the camera or interrupt rotation.
+        Plotly.restyle(plot, {
+            x: [[player.x]],
+            y: [[player.y]],
+            z: [[player.z]],
+            text: [[
+                player.name.replace(/[&<>"']/g, character => ({
+                    "&": "&amp;",
+                    "<": "&lt;",
+                    ">": "&gt;",
+                    '"': "&quot;",
+                    "'": "&#39;"
+                })[character])
+            ]]
+        }, [meta.selection_trace]);
+
+        filterPlayers();
+    }
+
+    function clearSelection() {
+        selected = null;
+        $("empty").hidden = false;
+        $("selected").hidden = true;
+
+        Plotly.restyle(plot, {
+            x: [[]],
+            y: [[]],
+            z: [[]],
+            text: [[]]
+        }, [meta.selection_trace]);
+
+        filterPlayers();
+    }
+
+    function showTab(tab) {
+        const overview = tab === "overview";
+
+        $("overview-tab").setAttribute("aria-selected", String(overview));
+        $("stats-tab").setAttribute("aria-selected", String(!overview));
+
+        $("overview-tab").tabIndex = overview ? 0 : -1;
+        $("stats-tab").tabIndex = overview ? -1 : 0;
+
+        $("overview-panel").hidden = !overview;
+        $("stats-panel").hidden = overview;
+    }
+
+    function openProfile() {
+        const player = players.find(item => item.id === selected);
+        if (!player) return;
+
+        // The same plot remains mounted behind the spotlight.
+        // Resume is explicit after reading the profile.
+        pause();
+        returnFocus = document.activeElement;
+
+        text("profile-initials", initials(player.name));
+        text("profile-name", player.name);
+        text(
+            "profile-context",
+            player.context || "No additional context supplied"
+        );
+        text("profile-group", player.group || "Galaxy player");
+
+        metrics("profile-metrics", player, fields.slice(0, 4));
+
+        text(
+            "snapshot",
+            `${player.name} — GP: ${player.gp}; PTS: ${player.pts}; ` +
+            `PIE: ${player.pie}; TS%: ${player.ts}; Hustle: ${player.hustle}.`
+        );
+
+        const details = $("all-stats");
+        details.replaceChildren();
+
+        for (const [label, key] of fields) {
+            const row = document.createElement("div");
+            row.className = "detail";
+
+            const dt = document.createElement("dt");
+            dt.textContent = label;
+
+            const dd = document.createElement("dd");
+            dd.textContent = player[key];
+
+            row.append(dt, dd);
+            details.append(row);
+        }
+
+        showTab("overview");
+        $("dialog").hidden = false;
+        $("main").inert = true;
+        $("close").focus();
+    }
+
+    function closeProfile() {
+        $("dialog").hidden = true;
+        $("main").inert = false;
+        if (returnFocus && returnFocus.isConnected) returnFocus.focus();
+    }
+
+    function zoom(factor) {
+        pause();
+
+        const next = JSON.parse(JSON.stringify(camera));
+        const eye = next.eye;
+        const length = Math.hypot(eye.x, eye.y, eye.z);
+
+        if (length < .001) return;
+
+        const newLength = Math.max(.35, Math.min(8, length * factor));
+        const ratio = newLength / length;
+
+        next.eye = {
+            x: eye.x * ratio,
+            y: eye.y * ratio,
+            z: eye.z * ratio
+        };
+
+        void setCamera(next);
+    }
+
+    function dragMode(mode) {
+        pause();
+        $("orbit").setAttribute("aria-pressed", String(mode === "orbit"));
+        $("pan").setAttribute("aria-pressed", String(mode === "pan"));
+        void Plotly.relayout(plot, {"scene.dragmode": mode});
+    }
+
+    function animate(timestamp) {
+        if (disposed) return;
+
+        const delta = previousFrame
+            ? Math.min(timestamp - previousFrame, 100)
+            : 0;
+
+        previousFrame = timestamp;
+
+        // Limit camera updates to approximately 15 FPS.
+        if (
+            rotating
+            && !document.hidden
+            && !updating
+            && timestamp - lastFrame >= 66
+        ) {
+            const elapsed = Math.min(timestamp - lastFrame, 100);
+            lastFrame = timestamp;
+
+            const next = JSON.parse(JSON.stringify(camera));
+            const angle = .11 * ((elapsed || delta) / 1000);
+            const cosine = Math.cos(angle);
+            const sine = Math.sin(angle);
+            const eye = next.eye;
+
+            // Rotate around the vertical axis without changing zoom,
+            // center, elevation, or the player's selected position.
+            next.eye = {
+                x: eye.x * cosine - eye.y * sine,
+                y: eye.x * sine + eye.y * cosine,
+                z: eye.z
+            };
+
+            void setCamera(next);
+        }
+
+        requestAnimationFrame(animate);
+    }
+
+    $("search").addEventListener("input", filterPlayers);
+
+    $("picker").addEventListener("change", event => {
+        if (event.target.value !== "") {
+            selectPlayer(Number(event.target.value));
+        }
+    });
+
+    $("rotate").addEventListener("click", () => {
+        if (!motionAllowed()) return;
+        rotating = !rotating;
+        lastFrame = performance.now();
+        updateMotion();
+    });
+
+    $("orbit").addEventListener("click", () => dragMode("orbit"));
+    $("pan").addEventListener("click", () => dragMode("pan"));
+
+    $("zoom-in").addEventListener("click", () => zoom(.8));
+    $("zoom-out").addEventListener("click", () => zoom(1.25));
+
+    $("reset").addEventListener("click", () => {
+        pause();
+        $("orbit").setAttribute("aria-pressed", "true");
+        $("pan").setAttribute("aria-pressed", "false");
+        void Plotly.relayout(plot, {"scene.dragmode": "orbit"});
+        void setCamera(initialCamera);
+    });
+
+    $("open").addEventListener("click", openProfile);
+    $("clear").addEventListener("click", clearSelection);
+    $("close").addEventListener("click", closeProfile);
+
+    $("overview-tab").addEventListener("click", () => showTab("overview"));
+    $("stats-tab").addEventListener("click", () => showTab("stats"));
+
+    for (const id of ["overview-tab", "stats-tab"]) {
+        $(id).addEventListener("keydown", event => {
+            if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
+                return;
+            }
+
+            event.preventDefault();
+
+            const overview = event.key === "Home"
+                || (
+                    event.key !== "End"
+                    && id === "stats-tab"
+                );
+
+            showTab(overview ? "overview" : "stats");
+            $(overview ? "overview-tab" : "stats-tab").focus();
+        });
+    }
+
+    $("dialog").addEventListener("click", event => {
+        if (event.target === $("dialog")) closeProfile();
+    });
+
+    document.addEventListener("keydown", event => {
+        if ($("dialog").hidden) return;
+
+        if (event.key === "Escape") {
+            event.preventDefault();
+            closeProfile();
+            return;
+        }
+
+        if (event.key === "Tab") {
+            const focusable = Array.from(
+                $("dialog").querySelectorAll(
+                    'button:not([disabled]):not([tabindex="-1"])'
+                )
+            ).filter(element => element.getClientRects().length);
+
+            const first = focusable[0];
+            const last = focusable[focusable.length - 1];
+
+            if (event.shiftKey && document.activeElement === first) {
+                event.preventDefault();
+                last.focus();
+            } else if (!event.shiftKey && document.activeElement === last) {
+                event.preventDefault();
+                first.focus();
+            }
+        }
+    });
+
+    if (motionQuery.addEventListener) {
+        motionQuery.addEventListener("change", () => {
+            pause();
+            updateMotion();
+        });
+    }
+
+    window.addEventListener("pagehide", () => {
+        disposed = true;
+        Plotly.purge(plot);
+    });
+
+    text("title", meta.title);
+    text("player-count", `${players.length} players`);
+    filterPlayers();
+    updateMotion();
+
+    Plotly.newPlot(plot, figure.data, figure.layout, {
+        responsive:true,
+        displaylogo:false,
+        displayModeBar:false,
+        scrollZoom:true
+    }).then(() => {
+        plot.on("plotly_relayout", event => {
+            if (event["scene.camera"]) {
+                mergeCamera(event["scene.camera"]);
+            }
+
+            // Capture granular camera updates as well.
+            for (const vector of ["eye", "center", "up"]) {
+                const objectKey = `scene.camera.${vector}`;
+
+                if (event[objectKey]) {
+                    camera[vector] = {
+                        ...camera[vector],
+                        ...event[objectKey]
+                    };
+                }
+
+                for (const axis of ["x", "y", "z"]) {
+                    const key = `${objectKey}.${axis}`;
+                    if (event[key] !== undefined) {
+                        camera[vector][axis] = event[key];
+                    }
+                }
+            }
+        });
+
+        plot.on("plotly_click", event => {
+            const point = (event.points || []).find(
+                item => item.curveNumber === meta.player_trace
+            );
+
+            if (!point) return;
+            selectPlayer(Number(point.customdata));
+        });
+
+        // Freeze the camera on pointer-down so clicking stars is reliable.
+        // A click resumes prior rotation; an actual drag leaves it paused.
+        plot.addEventListener("pointerdown", event => {
+            if (interactionStart !== null) {
+                interactionMoved = true;
+                resumeAfterClick = false;
+                pause();
+                return;
+            }
+
+            interactionStart = {
+                x:event.clientX,
+                y:event.clientY,
+                pointerId:event.pointerId
+            };
+            interactionWasRotating = rotating;
+            interactionMoved = false;
+            rotating = false;
+        }, {capture:true});
+
+        window.addEventListener("pointermove", event => {
+            if (!interactionStart) return;
+
+            const distance = Math.hypot(
+                event.clientX - interactionStart.x,
+                event.clientY - interactionStart.y
+            );
+
+            if (distance > 5) {
+                interactionMoved = true;
+                updateMotion();
+            }
+        }, {passive:true});
+
+        window.addEventListener("pointerup", event => {
+            if (!interactionStart) return;
+            if (event.pointerId !== interactionStart.pointerId) return;
+
+            resumeAfterClick = interactionWasRotating && !interactionMoved;
+            interactionStart = null;
+
+            if (resumeAfterClick && motionAllowed() && $("dialog").hidden) {
+                rotating = true;
+            }
+
+            resumeAfterClick = false;
+            updateMotion();
+        });
+
+        window.addEventListener("pointercancel", () => {
+            interactionStart = null;
+            pause();
+        });
+
+        plot.addEventListener("wheel", () => pause(), {
+            capture:true,
+            passive:true
+        });
+
+        plot.addEventListener("dblclick", () => pause(), {
+            capture:true
+        });
+
+        if (window.ResizeObserver) {
+            const observer = new ResizeObserver(() => {
+                if (!disposed) Plotly.Plots.resize(plot);
+            });
+            observer.observe(plot);
+        }
+
+        requestAnimationFrame(animate);
+    }).catch(error => {
+        $("error").hidden = false;
+        text(
+            "error",
+            "The 3D Galaxy could not start. Check that WebGL is enabled. " +
+            "You can still select players and read their statistics."
+        );
+
+        console.error("QCL Galaxy failed:", error);
+        pause();
+    });
+})();
+</script>
+</body>
+</html>
+"""
+
+
+def _render_galaxy(source, t):
+    fig = galaxy(source, t)
+
+    if not fig.layout.meta["players"]:
+        st.info("No player data is available for this Galaxy selection.")
+        return None
+
+    tokens = {
+        "__BG__": t["bg"],
+        "__SURFACE__": t["surface"],
+        "__SURFACE2__": t["surface2"],
+        "__TEXT__": t["text"],
+        "__MUTED__": t["muted"],
+        "__ACCENT__": t["accent"],
+        "__SECONDARY__": t["secondary"],
+        "__BORDER__": rgba(t["secondary"], .22),
+        "__GLOW__": rgba(t["nebula"], .34),
+        "__FIGURE__": _safe_json(fig.to_json()),
+        # Bundle the Plotly JavaScript version installed with Python.
+        # No external JavaScript CDN or asset URL is required.
+        "__PLOTLY__": get_plotlyjs(),
+    }
+
+    # One replacement pass: data is never interpreted as template tokens.
+    pattern = re.compile("|".join(re.escape(key) for key in tokens))
+    document = pattern.sub(
+        lambda match: tokens[match.group(0)],
+        GALAXY_DOCUMENT,
+    )
+
+    # Newer Streamlit versions provide st.iframe.
+    # Keep compatibility with installations using components.html.
+    iframe = getattr(st, "iframe", None)
+
+    if callable(iframe):
+        iframe(document, height=1050)
     else:
-        kwargs["use_container_width"] = stretch
-
-    result = st.plotly_chart(fig, *args, config=config, **kwargs)
-    if is_galaxy:
-        st.caption(
-            "Drag to orbit · pinch or use the toolbar to zoom · hover for stats. "
-            "Position visualizes the selected ranking, not another basketball statistic. "
-            "Camera movement is optional; enable Low effects to remove the orbit animation."
+        components.html(
+            document,
+            height=1050,
+            scrolling=True,
         )
-    return result
 
-
-def render():
-    """Read-only tournament route. Existing JSON remains authoritative."""
-    # Reuse the existing loader; do not touch result editing/publishing.
-    from qcl_tournament import _load_tournament
-
-    st.title("🏆 Tournament Central")
-    try:
-        data, teams, series, resolve = _load_tournament()
-    except (OSError, ValueError, KeyError, TypeError):
-        logging.getLogger(__name__).exception("Tournament load failed")
-        st.error("Tournament data is unavailable. Check the server logs.")
-        return
-
-    t = theme()
-    st.subheader(str(data.get("name", "QCL Tournament")))
     st.caption(
-        f"{data.get('game_edition', 'QCL')} · "
-        f"Season {data.get('season_number', '—')} · "
-        f"Best-of-{data.get('best_of', 3)}"
+        "The Galaxy rotates automatically unless Low effects or reduced "
+        "motion is enabled. Dragging, zooming, or opening the spotlight "
+        "pauses rotation. Choose Resume to continue. "
+        "Player selection and camera state are kept while this view remains "
+        "mounted; changing app filters or rerunning the page can reset them."
     )
 
-    def label(team_id):
-        if team_id is None:
-            return "Opponent pending"
-        team = teams[team_id]
-        seed = team.get("seed")
-        return (
-            (f"#{seed} " if seed is not None else "")
-            + str(team["name"])
-        )
+    return None
 
-    completed = [
-        item for item in series.values()
-        if item.get("status") == "completed"
-    ]
-    eliminated = {
-        resolve(slot)
-        for item in completed
-        for slot in item["slots"]
-        if resolve(slot) != item["winner_id"]
-    }
-    columns = st.columns(3)
-    columns[0].metric("Teams", len(teams))
-    columns[1].metric("In contention", len(teams) - len(eliminated))
-    columns[2].metric("Completed series", len(completed))
 
-    rounds = [
-        ("opening", "Opening Round"),
-        ("quarterfinal", "Quarterfinals"),
-        ("semifinal", "Semifinals"),
-        ("final", "Championship"),
-    ]
-    mode = st.radio(
-        "Bracket view", ["Full bracket", "By round"],
-        horizontal=True, key="qcl_tournament_view",
-    )
-
-    byes = set(data.get("opening_round_byes") or [])
-    positions = {}
-    ordered = {
-        round_id: [
-            item for item in series.values()
-            if item.get("round") == round_id
-        ]
-        for round_id, _ in rounds
-    }
-
-    # Align early rounds with their destinations and center later rounds
-    # on their feeder matches. JSON order breaks ties deterministically.
-    for column_index, (round_id, _) in enumerate(rounds):
-        items = ordered[round_id]
-        for index, item in enumerate(items):
-            source_positions = [
-                positions[slot["winner_of"]][1]
-                for slot in item["slots"]
-                if "winner_of" in slot and slot["winner_of"] in positions
-            ]
-            y = (
-                sum(source_positions) / len(source_positions)
-                if source_positions
-                else 90 + index * (600 / max(1, len(items)))
-            )
-            positions[item["id"]] = (column_index * 300 + 12, y)
-
-    def slot_text(slot):
-        team_id = resolve(slot)
-        if team_id is not None:
-            return label(team_id)
-        return "Winner of " + str(slot.get("winner_of", "pending series"))
-
-    def match_markup(item, positioned=False):
-        sid = item["id"]
-        done = item.get("status") == "completed"
-        scores = item.get("wins")
-        status = "Final" if done else (
-            "In progress" if item.get("status") == "in_progress" else "Pending"
-        )
-        style = ""
-        if positioned:
-            x, y = positions[sid]
-            style = f' style="left:{x:.1f}px;top:{y:.1f}px"'
-        rows = []
-        for index, slot in enumerate(item["slots"]):
-            tid = resolve(slot)
-            winner = done and tid == item.get("winner_id")
-            loser = done and not winner
-            cls = " winner" if winner else " eliminated" if loser else ""
-            score = scores[index] if isinstance(scores, list) else "—"
-            bye = (
-                '<small>Opening-round bye</small>'
-                if slot.get("team_id") in byes
-                and item.get("round") == "quarterfinal" else ""
-            )
-            rows.append(
-                f'<div class="team{cls}"><div>'
-                f'<span>{esc(slot_text(slot))}</span>{bye}'
-                f'</div><b>{esc(score)}</b></div>'
-            )
-        return (
-            f'<article class="match{" positioned" if positioned else ""}"{style}>'
-            f'<header><b>{esc(sid)}</b><span>{status}</span></header>'
-            + "".join(rows) + "</article>"
-        )
-
-    css = """
-    *{box-sizing:border-box}
-    html,body{margin:0;background:transparent;color:__TEXT__;
-        font-family:Inter,system-ui,sans-serif}
-    .stage{position:relative;overflow:auto;border-radius:20px;
-        border:1px solid __BORDER__;
-        background:
-            radial-gradient(ellipse at 15% 0%,__GLOW__,transparent 65%),
-            __BG__}
-    .bracket{position:relative;width:1210px;height:800px}
-    .heading{position:absolute;top:22px;color:__ACCENT__;
-        font-size:12px;font-weight:850;letter-spacing:.10em;text-transform:uppercase}
-    svg{position:absolute;inset:0;pointer-events:none}
-    .match{width:276px;border:1px solid __BORDER__;border-radius:14px;
-        overflow:hidden;background:__SURFACE__;
-        box-shadow:0 12px 28px rgba(0,0,0,.25)}
-    .positioned{position:absolute}
-    .match header{display:flex;justify-content:space-between;
-        padding:9px 12px;background:__SURFACE2__;font-size:10px;
-        color:__MUTED__;text-transform:uppercase;letter-spacing:.08em}
-    .team{display:flex;justify-content:space-between;align-items:center;
-        gap:10px;min-height:42px;padding:9px 12px;font-size:13px;
-        border-top:1px solid rgba(255,255,255,.05)}
-    .team span{overflow-wrap:anywhere}
-    .team b{flex-shrink:0;font-size:17px}
-    .team small{display:block;font-size:9px;margin-top:3px;color:__MUTED__}
-    .winner{color:__ACCENT__;background:__WINNER__}
-    .eliminated{color:__MUTED__}
-    .round-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));
-        gap:15px;padding:12px}
-    .round-list .match{width:100%}
-    @media(max-width:500px){
-        .round-list{grid-template-columns:1fr}
-        .stage{border-radius:12px}
-    }
-    @media(prefers-reduced-motion:reduce){*{animation:none!important}}
+def chart(figure, *args, **kwargs):
     """
-    replacements = {
-        "TEXT": t["text"], "ACCENT": t["accent"],
-        "MUTED": t["muted"], "SURFACE": t["surface"],
-        "SURFACE2": t["surface2"], "BG": t["bg"],
-        "BORDER": rgba(t["secondary"], .22),
-        "GLOW": rgba(t["nebula"], .25),
-        "WINNER": rgba(t["accent"], .07),
-    }
-    for key, value in replacements.items():
-        css = css.replace("__" + key + "__", value)
+    Existing shared chart entry point.
 
-    if mode == "Full bracket":
-        headings = "".join(
-            f'<div class="heading" style="left:{index * 300 + 20}px">'
-            f'{esc(name)}</div>'
-            for index, (_, name) in enumerate(rounds)
-        )
-        paths = []
-        for item in series.values():
-            tx, ty = positions[item["id"]]
-            for slot_index, slot in enumerate(item["slots"]):
-                source = slot.get("winner_of")
-                if source not in positions:
-                    continue
-                sx, sy = positions[source]
-                sx += 276
-                sy += 64
-                end_y = ty + 52 + slot_index * 24
-                middle = (sx + tx) / 2
-                color = (
-                    t["accent"]
-                    if series[source].get("status") == "completed"
-                    else rgba(t["secondary"], .22)
-                )
-                paths.append(
-                    f'<path d="M {sx} {sy} H {middle} V {end_y} H {tx}" '
-                    f'fill="none" stroke="{color}" stroke-width="2"/>'
-                )
+    Only Player Galaxy charts use the new interactive viewer.
+    Everything else is delegated to the original implementation.
 
-        body = (
-            '<div class="stage"><div class="bracket">'
-            + headings
-            + '<svg width="1210" height="800" aria-hidden="true">'
-            + "".join(paths) + "</svg>"
-            + "".join(
-                match_markup(item, True)
-                for round_id, _ in rounds for item in ordered[round_id]
-            )
-            + "</div></div>"
-        )
-        st.caption("Scroll horizontally for later rounds. Use By round on a phone.")
-        height = 825
-    else:
-        selected_round = st.selectbox(
-            "Round", [key for key, _ in rounds],
-            format_func=lambda key: dict(rounds)[key],
-            key="qcl_tournament_round",
-        )
-        matches = ordered[selected_round]
-        body = (
-            '<div class="stage"><div class="round-list">'
-            + "".join(match_markup(item) for item in matches)
-            + "</div></div>"
-        )
-        height = min(1000, max(210, len(matches) * 160 + 30))
+    Galaxy interactions stay inside the iframe and do not emit Streamlit
+    selection events or use st.plotly_chart-specific return values.
+    """
+    source = go.Figure(figure)
+    title = str(source.layout.title.text or "")
 
-    components.html(
-        '<!doctype html><html><head><meta charset="utf-8">'
-        '<meta name="viewport" content="width=device-width,initial-scale=1">'
-        f'<style>{css}</style></head><body>{body}</body></html>',
-        height=height, scrolling=True,
-    )
+    if "Player Galaxy" not in title:
+        return base.chart(figure, *args, **kwargs)
 
-    st.subheader("Match details")
-    selected = st.selectbox(
-        "Select a series",
-        list(series),
-        format_func=lambda sid: (
-            f"{sid} · {slot_text(series[sid]['slots'][0])}"
-            f" vs. {slot_text(series[sid]['slots'][1])}"
-        ),
-        key="qcl_tournament_match",
-    )
-    item = series[selected]
-    if item.get("status") == "completed":
-        st.success(f"{label(item['winner_id'])} advances.")
-        if item.get("round") == "final":
-            st.success(f"Champion: {label(item['winner_id'])}")
-        if item.get("wins") is not None:
-            st.write(
-                f"{slot_text(item['slots'][0])}: {item['wins'][0]} · "
-                f"{slot_text(item['slots'][1])}: {item['wins'][1]}"
-            )
-    else:
-        st.info(
-            "Series in progress."
-            if item.get("status") == "in_progress"
-            else "Result not recorded."
-        )
-
-    st.caption(
-        "Scores follow the two displayed participants. "
-        "A bye is an advancement, not a played-game win."
-    )
-    st.caption(
-        "Schedule display is not connected in this visual upgrade. "
-        "Tournament results do not modify player statistics."
-    )
-
-    with st.expander("Team status"):
-        champion = next((
-            match.get("winner_id")
-            for match in series.values()
-            if match.get("round") == "final"
-            and match.get("status") == "completed"
-        ), None)
-        rows = []
-        for tid, team in sorted(
-            teams.items(), key=lambda pair: pair[1].get("seed", 999)
-        ):
-            rows.append({
-                "Seed": team.get("seed"),
-                "Team": team["name"],
-                "Status": (
-                    "Champion" if tid == champion else
-                    "Eliminated" if tid in eliminated else
-                    "In contention"
-                ),
-            })
-        st.dataframe(rows, use_container_width=True, hide_index=True)
+    return _render_galaxy(source, theme())
