@@ -151,7 +151,7 @@ import time
 import urllib.parse
 from datetime import datetime, timedelta
 from qcl_router import dispatch as dispatch_qcl_page
-
+from zoneinfo import ZoneInfo
 _AUTH = "https://discord.com/api/oauth2/authorize"
 _TOKEN = "https://discord.com/api/oauth2/token"
 _ME = "https://discord.com/api/users/@me"
@@ -3683,18 +3683,34 @@ st.markdown("""
 # =============================================================================
 def _render_news():
     """Public landing page; works even when the new season has no stats."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
     st.title("📰 News & Updates")
     st.caption("QCL announcements, registration updates, and league notices.")
     news = _hub_json(_hub_path("QCL_NEWS_PATH", "qcl_news.json"))
     posts = news.get("posts", [])
     if not isinstance(posts, list):
         posts = []
-    posts = [p for p in posts if isinstance(p, dict) and p.get("title") and p.get("body")]
+    now_iso = datetime.now(ZoneInfo("America/New_York")).isoformat()
+    posts = [
+        p
+        for p in posts
+        if isinstance(p, dict)
+        and p.get("title")
+        and p.get("body")
+        and str(p.get("status") or "published").casefold() == "published"
+        and (not p.get("expires_at") or str(p["expires_at"]) >= now_iso)
+    ]
     posts.sort(key=lambda p: str(p.get("date", "")), reverse=True)
+    posts = [p for p in posts if p.get("pinned")] + [
+        p for p in posts if not p.get("pinned")
+    ]
     if posts:
         for post in posts:
             with st.container(border=True):
-                st.subheader(str(post["title"]))
+                prefix = "📌 PINNED · " if post.get("pinned") else ""
+                st.subheader(f"{prefix}{post['title']}")
                 if post.get("date"):
                     st.caption(str(post["date"]))
                 st.markdown(str(post["body"]))
@@ -3703,7 +3719,6 @@ def _render_news():
                     st.link_button("Read more", link)
     else:
         st.info("No announcements have been posted yet. Check back for league and season updates.")
-
     if st.checkbox("Show registration snapshot", value=False):
         approved = _official_records()
         if approved:

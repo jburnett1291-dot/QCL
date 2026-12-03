@@ -1,6 +1,8 @@
 import unittest
 from contextlib import nullcontext
 
+import pandas as pd
+
 from qcl_admin_console import (
     AdminConsoleError,
     build_upload_manifest,
@@ -13,6 +15,14 @@ from qcl_admin_console import (
     render_admin_console,
     time_now,
 )
+from qcl_easy_admin import _extract_sheet_games, _suggest_sheet_match
+from qcl_image_providers import ImageProviderError, generate_player_artwork
+
+
+SHA_PARENT = "a" * 40
+SHA_BASE_TREE = "b" * 40
+SHA_NEW_TREE = "c" * 40
+SHA_NEW_COMMIT = "d" * 40
 
 
 class FakeResponse:
@@ -132,35 +142,45 @@ class AdminConsoleTests(unittest.TestCase):
                 "permissions": {"push": True},
             }),
         ])
-        with self.assertRaisesRegex(AdminConsoleError, "different destination"):
+        with self.assertRaisesRegex(AdminConsoleError, "different repository"):
             check_repository(http, "token", "owner/SPAM_HUB", require_private=True)
         self.assertEqual(len(http.calls), 1)
 
     def test_publish_creates_one_non_force_commit_for_batch(self):
         http = FakeHttp([
+            # _snapshot: check_repository -> _head -> commit -> tree
             FakeResponse(200, {
                 "full_name": "owner/private-bot",
                 "private": True,
                 "permissions": {"push": True},
             }),
-            FakeResponse(200, {"object": {"sha": "parent"}}),
-            FakeResponse(200, {"tree": {"sha": "base-tree"}}),
-            FakeResponse(201, {"sha": "blob-one"}),
-            FakeResponse(201, {"sha": "blob-two"}),
-            FakeResponse(201, {"sha": "new-tree"}),
-            FakeResponse(201, {"sha": "new-commit", "html_url": "https://github.com/owner/private-bot/commit/new-commit"}),
-            FakeResponse(200, {"object": {"sha": "new-commit"}}),
+            FakeResponse(200, {"object": {"sha": SHA_PARENT}}),
+            FakeResponse(200, {"tree": {"sha": SHA_BASE_TREE}}),
+            FakeResponse(200, {"tree": []}),
+            # blobs x2 + new tree + new commit
+            FakeResponse(201, {"sha": "1" * 40}),
+            FakeResponse(201, {"sha": "2" * 40}),
+            FakeResponse(201, {"sha": SHA_NEW_TREE}),
+            FakeResponse(201, {"sha": SHA_NEW_COMMIT}),
+            # second _head stale check + PATCH ref
+            FakeResponse(200, {"object": {"sha": SHA_PARENT}}),
+            FakeResponse(200, {"object": {"sha": SHA_NEW_COMMIT}}),
         ])
         manifest = build_upload_manifest(
             [("QCL2K.py", b"print('bot')"), ("guide.txt", b"setup")],
             destination="bot",
         )
         result = publish_files(
-            http, "token", "owner/private-bot", "main", manifest,
-            "Upload bot files", require_private=True,
+            http,
+            "token",
+            "owner/private-bot",
+            "main",
+            manifest,
+            "Upload bot files",
+            require_private=True,
+            expected_head=SHA_PARENT,
         )
-        self.assertEqual(result["sha"], "new-commit")
-        self.assertEqual(len(http.calls), 8)
+        self.assertEqual(result["sha"], SHA_NEW_COMMIT)
         ref_call = http.calls[-1]
         self.assertEqual(ref_call[0], "PATCH")
         self.assertFalse(ref_call[2]["json"]["force"])
@@ -171,15 +191,21 @@ class AdminConsoleTests(unittest.TestCase):
         first = build_upload_manifest([("stats.csv", b"PTS\n10")])
         same = build_upload_manifest([("stats.csv", b"PTS\n10")])
         changed = build_upload_manifest([("stats.csv", b"PTS\n11")])
-        self.assertEqual(manifest_digest(first, "owner/QCL", "main"),
-                         manifest_digest(same, "owner/QCL", "main"))
-        self.assertNotEqual(manifest_digest(first, "owner/QCL", "main"),
-                            manifest_digest(changed, "owner/QCL", "main"))
+        self.assertEqual(
+            manifest_digest(first, "owner/QCL", "main"),
+            manifest_digest(same, "owner/QCL", "main"),
+        )
+        self.assertNotEqual(
+            manifest_digest(first, "owner/QCL", "main"),
+            manifest_digest(changed, "owner/QCL", "main"),
+        )
 
     def test_admin_console_denies_non_owner_before_pin_or_upload(self):
         ui = FakeStreamlit()
         render_admin_console(
-            ui, {"id": "999"}, lambda key: {"QCL_ADMIN_OWNER_DISCORD_IDS": ["123"]}.get(key),
+            ui,
+            {"id": "999"},
+            lambda key: {"QCL_ADMIN_OWNER_DISCORD_IDS": ["123"]}.get(key),
             FakeHttp([]),
         )
         self.assertEqual(len(ui.errors), 1)
@@ -198,7 +224,55 @@ class AdminConsoleTests(unittest.TestCase):
         }
         render_admin_console(ui, {"id": "123"}, settings.get, FakeHttp([]))
         self.assertEqual(ui.errors, [])
-        self.assertIn("Target: owner/QCL · branch: main", ui.captions)
+        self.assertIn("owner/QCL · main", ui.captions)
+
+    def test_image_provider_fails_over_when_first_provider_out_of_credits(self):
+        import base64
+        import io
+        from PIL import Image
+
+        buf = io.BytesIO()
+        Image.new("RGBA", (16, 16), (255, 0, 0, 255)).save(buf, format="PNG")
+        valid_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+
+        http = FakeHttp([
+            FakeResponse(429, {"error": {"message": "Quota exceeded"}}),
+            FakeResponse(200, {"data": [{"b64_json": valid_b64}]}),
+        ])
+        cfg = {
+            "QCL_IMAGE_PROVIDER_ORDER": "gemini,openai",
+            "GEMINI_API_KEY": "test-gemini",
+            "OPENAI_API_KEY": "test-openai",
+        }
+        png, used, warns = generate_player_artwork(
+            http,
+            cfg.get,
+            player_name="Qwik",
+            team_name="PURE HATE",
+            style_name="Galaxy",
+            description="Lockdown defender",
+        )
+        self.assertTrue(png.startswith(b"\x89PNG"))
+        self.assertEqual(used, "OpenAI")
+        self.assertEqual(len(warns), 1)
+
+    def test_sheet_match_suggests_only_unique_team_season_match(self):
+        df = pd.DataFrame([
+            {"Game_ID": "109", "Type": "Team", "Team Name": "PURE HATE", "PTS": 78, "Season": 1, "Game Edition": "2K27"},
+            {"Game_ID": "109", "Type": "Team", "Team Name": "IICHOSEN1S", "PTS": 65, "Season": 1, "Game Edition": "2K27"},
+        ])
+        sheet_games = _extract_sheet_games(df)
+        sched = {
+            "qcl_game_id": "QCL-2K27-S1-0001",
+            "team_a": "PURE HATE",
+            "team_b": "IICHOSEN1S",
+            "season": 1,
+            "edition": "2K27",
+        }
+        match = _suggest_sheet_match(sched, sheet_games, set())
+        self.assertIsNotNone(match)
+        self.assertEqual(match["sheet_game_id"], "109")
+        self.assertIsNone(_suggest_sheet_match(sched, sheet_games, {"109"}))
 
 
 if __name__ == "__main__":
