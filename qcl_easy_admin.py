@@ -373,7 +373,7 @@ def _render_schedule_section(
 
     mode = st.radio(
         "Schedule action",
-        ["➕ Add game", "✏️ Edit / Postpone / Cancel", "🔗 Match Sheet results"],
+        ["➕ Add game", "✏️ Edit / Postpone / Cancel", "🏳️ Forced Forfeit (Any Game ID)", "🔗 Match Sheet results"],
         horizontal=True,
         key=f"{root_key}_sched_mode",
     )
@@ -516,11 +516,28 @@ def _render_schedule_section(
         new_status = _select(
             st,
             "Status",
-            ["scheduled", "postponed", "canceled", "final"],
+            ["scheduled", "postponed", "canceled", "forfeit", "final"],
             f"{root_key}_ed_st_{idx}",
             preferred=target.get("status", "scheduled"),
         )
         new_week = st.text_input("Week / Stage", value=str(target.get("week") or ""), key=f"{root_key}_ed_wk_{idx}").strip()
+
+        if new_status == "forfeit":
+            ff_teams = [str(target.get("team_a") or ""), str(target.get("team_b") or "")]
+            ff_teams = [t for t in ff_teams if t]
+            ff_winner = _select(
+                st,
+                "Forfeit Winner (awarded W)",
+                ff_teams,
+                f"{root_key}_ed_ffw_{idx}",
+                preferred=str(target.get("forfeit_winner") or (ff_teams[0] if ff_teams else "")),
+            )
+            ff_loser = next((t for t in ff_teams if t != ff_winner), "")
+            target["forfeit_winner"] = ff_winner
+            target["forfeit_loser"] = ff_loser
+            target["score_a"] = 20 if ff_winner == target.get("team_a") else 0
+            target["score_b"] = 20 if ff_winner == target.get("team_b") else 0
+            target["note"] = f"Forced forfeit — {ff_winner} awarded win"
 
         updated_dt = dt.datetime.combine(new_date, new_time, tzinfo=EST_TZ)
         target["scheduled_at_et"] = updated_dt.isoformat()
@@ -551,6 +568,175 @@ def _render_schedule_section(
                 f"Update schedule: {target['qcl_game_id']} ({new_status})",
                 root_key,
                 f"Updated {target['team_a']} vs. {target['team_b']} ({new_status}).",
+            )
+
+    elif mode == "🏳️ Forced Forfeit (Any Game ID)":
+        st.markdown("#### 🏳️ Award Forced Forfeit Win (Any Game ID)")
+        st.caption(
+            "Works for any scheduled QCL Game ID, any Google Sheet Game ID, or any unplayed Game ID you enter manually. "
+            "Game IDs remain visible to admins only."
+        )
+        sheet_games = _extract_sheet_games(frame)
+        known_ids: dict[str, dict] = {}
+        for g in games:
+            qid = str(g.get("qcl_game_id") or "").strip()
+            if qid:
+                known_ids[qid] = {
+                    "source": "schedule",
+                    "team_a": str(g.get("team_a") or "").strip(),
+                    "team_b": str(g.get("team_b") or "").strip(),
+                    "edition": str(g.get("edition") or default_edition),
+                    "season": int(g.get("season") or default_season),
+                    "week": str(g.get("week") or "Regular Season"),
+                }
+        for sg in sheet_games:
+            sid = str(sg.get("sheet_game_id") or "").strip()
+            if sid and sid not in known_ids:
+                st_teams = sg.get("teams") or []
+                known_ids[sid] = {
+                    "source": "sheet",
+                    "team_a": st_teams[0] if len(st_teams) >= 1 else "",
+                    "team_b": st_teams[1] if len(st_teams) >= 2 else "",
+                    "edition": str(sg.get("edition") or default_edition),
+                    "season": int(sg.get("season") or default_season),
+                    "week": "Regular Season",
+                }
+
+        id_choices = ["Enter custom / new Game ID…"] + sorted(known_ids.keys(), key=lambda x: (len(x), x), reverse=True)
+        picked_id = _select(
+            st,
+            "Select existing Game ID or enter any Game ID",
+            id_choices,
+            f"{root_key}_ff_pick_id",
+            format_func=lambda k: (
+                k
+                if k == "Enter custom / new Game ID…"
+                else f"{k} ({known_ids[k]['team_a'] or 'TBD'} vs. {known_ids[k]['team_b'] or 'TBD'})"
+            ),
+        )
+        if picked_id == "Enter custom / new Game ID…":
+            target_gid = st.text_input(
+                "Game ID (e.g. 112, 8005, or QCL-2K27-S1-0008)",
+                value=_next_qcl_game_id(games, default_edition, default_season),
+                key=f"{root_key}_ff_custom_id",
+            ).strip()
+            pref_a, pref_b = "", ""
+            ff_ed, ff_sn, ff_wk = default_edition, default_season, "Regular Season"
+        else:
+            target_gid = picked_id
+            meta = known_ids[picked_id]
+            pref_a, pref_b = meta["team_a"], meta["team_b"]
+            ff_ed, ff_sn, ff_wk = meta["edition"], meta["season"], meta["week"]
+
+        c_ed, c_sn, c_wk = st.columns(3)
+        ff_ed = c_ed.text_input("Edition", value=ff_ed, key=f"{root_key}_ff_ed").strip() or default_edition
+        ff_sn = int(c_sn.number_input("Season #", min_value=1, value=int(ff_sn), step=1, key=f"{root_key}_ff_sn"))
+        ff_wk = c_wk.text_input("Week / Stage", value=ff_wk, key=f"{root_key}_ff_wk").strip() or "Regular Season"
+
+        team_pool = sorted(set(teams + ([pref_a] if pref_a else []) + ([pref_b] if pref_b else [])))
+        win_choices = ["Choose winning team…"] + team_pool + ["Custom team name…"]
+        lose_choices = ["Choose forfeiting team…"] + team_pool + ["Custom team name…"]
+
+        w_col, l_col = st.columns(2)
+        pick_win = _select(
+            w_col,
+            "Winning Team (gets the W)",
+            win_choices,
+            f"{root_key}_ff_win_pick",
+            preferred=pref_a if pref_a in win_choices else "Choose winning team…",
+        )
+        win_team = (
+            w_col.text_input("Enter Winning Team name", key=f"{root_key}_ff_win_custom").strip()
+            if pick_win == "Custom team name…"
+            else ("" if pick_win == "Choose winning team…" else pick_win)
+        )
+
+        pick_lose = _select(
+            l_col,
+            "Forfeiting Team (gets the L)",
+            lose_choices,
+            f"{root_key}_ff_lose_pick",
+            preferred=pref_b if pref_b in lose_choices else "Choose forfeiting team…",
+        )
+        lose_team = (
+            l_col.text_input("Enter Forfeiting Team name", key=f"{root_key}_ff_lose_custom").strip()
+            if pick_lose == "Custom team name…"
+            else ("" if pick_lose == "Choose forfeiting team…" else pick_lose)
+        )
+
+        s1, s2, s3 = st.columns([1, 1, 2])
+        win_pts = int(s1.number_input("Winner forfeit score", min_value=0, value=20, step=1, key=f"{root_key}_ff_wpts"))
+        lose_pts = int(s2.number_input("Forfeit team score", min_value=0, value=0, step=1, key=f"{root_key}_ff_lpts"))
+        ff_reason = s3.text_input("Admin note (optional)", value="No-show / forced forfeit", key=f"{root_key}_ff_note").strip()
+
+        if not target_gid or not win_team or not lose_team:
+            st.info("Enter a Game ID and select both the winning team and forfeiting team to preview.")
+            return
+        if win_team.casefold() == lose_team.casefold():
+            st.error("Winning team and forfeiting team cannot be the same.")
+            return
+
+        st.markdown("#### Preview Forced Forfeit")
+        st.warning(
+            f"**Admin Game ID `{target_gid}`** · **{win_team}** ({win_pts}) def. **{lose_team}** ({lose_pts}) "
+            f"by **FORFEIT** · {ff_ed} S{ff_sn} ({ff_wk})"
+        )
+
+        if st.button("Confirm & Save Forced Forfeit", type="primary", use_container_width=True, key=f"{root_key}_ff_save"):
+            now_iso = _now_est().isoformat()
+            next_games = [dict(g) for g in games]
+            matched_idx = next(
+                (
+                    i
+                    for i, g in enumerate(next_games)
+                    if str(g.get("qcl_game_id") or "").strip() == target_gid
+                    or str(g.get("sheet_game_id") or "").strip() == target_gid
+                ),
+                None,
+            )
+            ff_record = {
+                "qcl_game_id": target_gid,
+                "edition": ff_ed,
+                "season": ff_sn,
+                "week": ff_wk,
+                "team_a": win_team,
+                "team_b": lose_team,
+                "scheduled_at_et": (
+                    next_games[matched_idx].get("scheduled_at_et")
+                    if matched_idx is not None and next_games[matched_idx].get("scheduled_at_et")
+                    else now_iso
+                ),
+                "status": "forfeit",
+                "forfeit_winner": win_team,
+                "forfeit_loser": lose_team,
+                "sheet_game_id": (
+                    next_games[matched_idx].get("sheet_game_id")
+                    if matched_idx is not None and next_games[matched_idx].get("sheet_game_id")
+                    else (target_gid if target_gid.isdigit() else "")
+                ),
+                "score_a": win_pts,
+                "score_b": lose_pts,
+                "note": f"Forced forfeit ({ff_reason})" if ff_reason else "Forced forfeit",
+            }
+            if matched_idx is not None:
+                next_games[matched_idx].update(ff_record)
+            else:
+                next_games.append(ff_record)
+
+            updated_schedule = dict(schedule, games=next_games)
+            _publish(
+                st,
+                user,
+                config,
+                http,
+                token,
+                repo,
+                branch,
+                snapshot,
+                [{"path": "qcl_schedule.json", "action": "write", "content": _json_bytes(updated_schedule)}],
+                f"Forced forfeit [{target_gid}]: {win_team} def. {lose_team}",
+                root_key,
+                f"Recorded forced forfeit for Game ID {target_gid}: {win_team} wins over {lose_team}.",
             )
 
     else:

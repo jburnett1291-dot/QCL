@@ -4626,19 +4626,19 @@ def _render_news():
                     _n2 = str(_r2.get("Team Name") or _r2.get("Player/Team") or "Team B")
                     _s1 = int(round(float(_r1.get("PTS", 0) or 0)))
                     _s2 = int(round(float(_r2.get("PTS", 0) or 0)))
-                    _game_labels[_gk] = f"{_gk} · {_n1} {_s1} – {_s2} {_n2}"
+                    _game_labels[_gk] = f"{_n1} {_s1} – {_s2} {_n2}"
                 elif len(_gt) == 1:
                     _r1 = _gt.iloc[0]
                     _n1 = str(_r1.get("Team Name") or _r1.get("Player/Team") or "Team A")
                     _n2 = str(_r1.get("Opp_Name") or "Opponent")
                     _s1 = int(round(float(_r1.get("PTS", 0) or 0)))
                     _s2 = int(round(float(_r1.get("Opp_PTS", 0) or 0)))
-                    _game_labels[_gk] = f"{_gk} · {_n1} {_s1} – {_s2} {_n2}"
+                    _game_labels[_gk] = f"{_n1} {_s1} – {_s2} {_n2}"
                 else:
-                    _game_labels[_gk] = _gk
+                    _game_labels[_gk] = "Logged Matchup"
 
             _sel_gk = st.selectbox(
-                "Select Game Box Score",
+                "Select Matchup Box Score",
                 options=_gkeys,
                 format_func=lambda k: _game_labels.get(k, k),
                 key="qspn_news_boxscore_select",
@@ -4648,7 +4648,7 @@ def _render_news():
                 gt = _t_all[_t_all["GKey"].astype(str).str.strip() == gk].copy()
                 gp = _p_all[_p_all["GKey"].astype(str).str.strip() == gk].copy()
                 if gt.empty and gp.empty:
-                    st.caption(f"No rows logged for {gk}.")
+                    st.caption("No box score rows logged for this matchup.")
                     return
 
                 # Quarter-by-quarter line score table
@@ -8287,7 +8287,7 @@ elif view_mode == "🏢 Franchise Hub":
                     st.info("No games logged.")
                 else:
                     sel_game = st.selectbox("Select Game", game_opts,
-                                            format_func=lambda t: f"S{int(t[0])} • Game {int(t[1])}")
+                                            format_func=lambda t: f"Season {int(t[0])} • Matchup")
                     g_data = p_data[(p_data['Season'] == sel_game[0]) & (p_data['Game_ID'] == sel_game[1])]
                     if not g_data.empty:
                         potg = g_data.loc[g_data['PIE_Raw'].idxmax()]
@@ -8376,7 +8376,7 @@ elif view_mode == "🔦 Player Spotlight":
 
 
         st.markdown("### 📓 Game Log")
-        cols = [c for c in ['Season', 'Game_ID', 'Opp_Name', 'Win', 'PTS', 'REB', 'AST', 'STL', 'BLK',
+        cols = [c for c in ['Season', 'Opp_Name', 'Win', 'PTS', 'REB', 'AST', 'STL', 'BLK',
                             'FGM', 'FGA', '3PM', '3PA', 'TO', 'PIE_Raw', 'Game_Score'] if c in logs.columns]
         show = logs[cols].copy()
         show['Win'] = show['Win'].map({1: 'W', 0: 'L'})
@@ -8583,7 +8583,7 @@ elif view_mode == "🥊 Rivalry Corner":
 # ------------------------------------------------------------- PLAYOFFS ------
 elif view_mode == "🏆 Playoffs":
     st.subheader("🏆 Playoff Central")
-    st.markdown("Playoff games only — **Game_ID 9001–9999**. Same stat engine as the regular "
+    st.markdown("Postseason games only. Same stat engine as the regular "
                 "season, run over postseason games in the current scope. (Ignores the sidebar "
                 "Game Type filter.)")
 
@@ -8598,7 +8598,7 @@ elif view_mode == "🏆 Playoffs":
 
 
     if po_src.empty:
-        st.info("No playoff games logged in this scope yet (playoffs = Game_ID 9001–9999).")
+        st.info("No playoff games logged in this scope yet.")
     else:
         PO = compute_stats(po_src, full_df, min_gp_filter=0)
         if PO is None:
@@ -8686,10 +8686,10 @@ elif view_mode == "🏆 Playoffs":
                 if blow.empty:
                     st.info("No head-to-head playoff games recorded yet.")
                 else:
-                    html = "<table class='sleek-table'><tr><th>Season</th><th>Game</th><th>Winner</th><th>Score</th><th>Margin</th></tr>"
+                    html = "<table class='sleek-table'><tr><th>Season</th><th>Winner</th><th>Score</th><th>Margin</th></tr>"
                     for _, r in blow.iterrows():
                         opp_pts = int(r['Opp_PTS']) if ('Opp_PTS' in r and pd.notna(r['Opp_PTS'])) else '?'
-                        html += (f"<tr><td>S{int(r['Season'])}</td><td>G{int(r['Game_ID'])}</td>"
+                        html += (f"<tr><td>S{int(r['Season'])}</td>"
                                  f"<td class='player-name'>{r['Team Name']}</td>"
                                  f"<td>{int(r['PTS'])} — {opp_pts}</td>"
                                  f"<td style='color:{GOLD}; font-weight:bold;'>+{int(r['Point_Diff'])}</td></tr>")
@@ -9560,10 +9560,10 @@ elif view_mode == "📖 Record Book & Milestones":
             if blow.empty:
                 st.info("No head-to-head games recorded yet.")
             else:
-                html = "<table class='sleek-table'><tr><th>Season</th><th>Game</th><th>Winner</th><th>Score</th><th>Margin</th></tr>"
+                html = "<table class='sleek-table'><tr><th>Season</th><th>Winner</th><th>Score</th><th>Margin</th></tr>"
                 for _, r in blow.iterrows():
                     opp_pts = int(r['Opp_PTS']) if ('Opp_PTS' in r and pd.notna(r['Opp_PTS'])) else '?'
-                    html += (f"<tr><td>S{int(r['Season'])}</td><td>G{int(r['Game_ID'])}</td>"
+                    html += (f"<tr><td>S{int(r['Season'])}</td>"
                              f"<td class='player-name'>{r['Team Name']}</td>"
                              f"<td>{int(r['PTS'])} — {opp_pts}</td>"
                              f"<td style='color:{GOLD}; font-weight:bold;'>+{int(r['Point_Diff'])}</td></tr>")
