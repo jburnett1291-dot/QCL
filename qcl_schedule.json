@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "timezone": "America/New_York",
+  "discord_channel_id": "1577046478457667674",
+  "games": [
+    {
+      "qcl_game_id": "QCL-2K27-S1-0001",
+      "edition": "2K27",
+      "season": 1,
+      "week": "Preseason",
+      "team_a": "Nightmare City",
+      "team_b": "P.T.S.D.",
+      "scheduled_at_et": "2026-12-02T22:00:00-05:00",
+      "status": "canceled",
+      "sheet_game_id": "",
+      "score_a": null,
+      "score_b": null,
+      "discord_channel_id": "1577046478457667674"
+    },
+    {
+      "qcl_game_id": "QCL-2K27-S1-0002",
+      "edition": "2K27",
+      "season": 1,
+      "week": "Preseason",
+      "team_a": "Nightmare City",
+      "team_b": "P.T.S.D.",
+      "scheduled_at_et": "2026-12-03T22:00:00-05:00",
+      "status": "scheduled",
+      "sheet_game_id": "",
+      "score_a": null,
+      "score_b": null,
+      "discord_channel_id": "1577046478457667674"
+    },
+    {
+      "qcl_game_id": "QCL-2K27-S1-0003",
+      "edition": "2K27",
+      "season": 1,
+      "week": "Preseason",
+      "team_a": "Nightmare City",
+      "team_b": "P.T.S.D.",
+      "scheduled_at_et": "2026-12-03T22:00:00-05:00",
+      "status": "canceled",
+      "sheet_game_id": "",
+      "score_a": null,
+      "score_b": null,
+      "discord_channel_id": "1577046478457667674"
+    }
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "coaches": {},
+  "current_pick": 0,
+  "draft_name": "QCL Season 0 Draft",
+  "order": [],
+  "picks": [],
+  "picks_per_team": 6,
+  "players": {
+    "qwik-tv": {
+      "archetype": "2 Way",
+      "build": "2 Way",
+      "combine_games": [],
+      "drafted_by": null,
+      "eligible": true,
+      "gamertag": "Qwik TV",
+      "position": "PG",
+      "primary_position": "PG"
+    }
+  },
+  "revision": 2,
+  "season": 0,
+  "source": {
+    "producer": "QCL2K Discord bot",
+    "repository": "jburnett1291-dot/QCL",
+    "updated_at": "2026-09-26T03:08:47.301935Z"
+  },
+  "staff": {},
+  "status": "closed",
+  "team_meta": {},
+  "teams": [
+    "Team A",
+    "Team B",
+    "Team C",
+    "Team D"
+  ],
+  "war_room_open": true
+}

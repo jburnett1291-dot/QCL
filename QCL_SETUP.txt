@@ -1,0 +1,78 @@
+QCL League Hub update (Streamlit + Discord bot)
+
+1. Replace app.py in the QCL Streamlit repository with qcl_hub_updated.txt
+   renamed to app.py. Replace requirements.txt with qcl_requirements.txt;
+   extra-streamlit-components provides current-Streamlit-compatible 30-day
+   browser cookie persistence.
+   Copy qcl_admin_console.py into the same repository folder as app.py; the
+   Admin Console imports this helper module.
+   Copy qcl_news.json to the same folder as app.py. News & Updates is the
+   public first page. Add dated posts to the JSON's posts list, each with a
+   title and body; an optional HTTPS url adds a "Read more" button.
+   Copy qcl_film.py beside app.py as well. Film Room and News load before the
+   analytics sheet. News opens first; its Mobile Hub button and the Quick access
+   picker give phone users tap-to-open navigation without using the sidebar.
+   Copy packages.txt to the repository root so Streamlit Cloud
+   installs Tesseract OCR (no EasyOCR model download needed for film scanning).
+   If your repository already has packages.txt, add tesseract-ocr to that file
+   instead of replacing its other entries. Remove easyocr from requirements.txt
+   if no other feature of your app needs it; qcl_requirements.txt no longer
+   includes it. This also avoids installing the large Torch model dependency
+   on fresh starts.
+2. Replace the bot's QCL2K.py with QCL2K_updated.txt renamed to QCL2K.py.
+   Keep the bot's existing private qcl_state.json on its host. Do NOT upload
+   qcl_state.json to the public GitHub repository.
+3. The bot writes a public-fields-only qcl_registrations.json alongside its
+   private state file and attempts to sync that export to
+   jburnett1291-dot/QCL on branch main when it runs. Its GITHUB_TOKEN must
+   have Contents: Read and write permission for that repository. Configure
+   token/access on the bot host, not in these files or chat.
+   QCL_REGISTRY_REPO and QCL_REGISTRY_BRANCH override the defaults if needed.
+4. If automatic GitHub sync isn't available, upload only the generated
+   qcl_registrations.json manually to the root of the QCL repository.
+   The included empty JSON is a schema template, NOT live registration data.
+5. The Hub reads that public JSON (or local qcl_state.json via
+   QCL_REGISTRY_PATH). Only approved registrations can unlock either desk.
+   Visitors can browse all other public pages without signing in.
+6. Keep the existing Discord OAuth settings and a 32+-character
+   QCL_SIGNING_SECRET in Streamlit's secrets. Linked accounts stay signed in
+   for up to 30 days. No Replit auth or deployment is involved.
+7. The owner-only Admin Console is hidden unless the signed-in Discord ID is
+   listed in QCL_ADMIN_OWNER_DISCORD_IDS. Configure these values in the
+   Streamlit app's secrets (never in this repository):
+     QCL_ADMIN_OWNER_DISCORD_IDS = ["YOUR_NUMERIC_DISCORD_ID"]
+     QCL_ADMIN_PIN = "YOUR_6_TO_12_DIGIT_PIN"
+     QCL_ADMIN_GITHUB_TOKEN = "A_FINE_GRAINED_TOKEN_FOR_QCL_ONLY"
+     QCL_ADMIN_BOT_GITHUB_TOKEN = "A_SEPARATE_TOKEN_FOR_THE_PRIVATE_BOT_REPO"
+     QCL_ADMIN_DATA_REPO = "jburnett1291-dot/QCL"
+     QCL_ADMIN_DATA_BRANCH = "main"
+     QCL_ADMIN_BOT_REPO = "OWNER/VERIFIED_PRIVATE_REPOSITORY"
+     QCL_ADMIN_BOT_BRANCH = "main"
+   Grant each token only Contents: Read and write for its one repository.
+   Admin access requires both the owner Discord ID and PIN. Failed attempts
+   are denied and locked for 15 minutes after five failures. The PIN session
+   expires after 30 minutes.
+   Uploads show their repository paths before you confirm. The console blocks
+   hidden/credential files and known token patterns. Each upload batch is one
+   non-force Git commit.
+   IMPORTANT: SPAM_HUB currently redirects to the public QCL repository.
+   Bot-source uploads are blocked unless QCL_ADMIN_BOT_REPO resolves to a
+   repository that GitHub confirms is private and the bot token can write to it.
+   Rotate any token previously shown in a screenshot; do not paste replacement
+   credentials in chat. Use Streamlit secrets for all admin credentials.
+8. Create a private Discord webhook in the bot's registration intake channel.
+   Put its full URL in Streamlit secrets as QCL_REGISTRATION_WEBHOOK_URL.
+   On the computer running QCL2K.py, set QCL_STREAMLIT_WEBHOOK_ID to the
+   numeric ID in that webhook URL. Never put the full webhook URL in the bot
+   source or the public GitHub repository. Streamlit submissions then enter
+   the bot's existing private review state and public export flow.
+
+Public export fields: role, status, registration ID, team name, Discord
+display name, gamertag/PSN, platform, availability, position, and social
+platform names submitted through !QCLReg. Discord IDs are included only for
+approved records to verify desk access. Private proof uploads, private
+thread links, review notes, and audit history are not published.
+
+The uploaded Streamlit log ends while EasyOCR downloads its detection model.
+That phase has no reliable ETA. The updated Film Terminal shows a running
+sample count and estimated time remaining once video scanning begins.

@@ -1,0 +1,282 @@
+{
+  "schema_version": 1,
+  "id": "qcl-2k27-s1-cup",
+  "name": "QCL Tournament",
+  "game_edition": "2K27",
+  "season_number": 1,
+  "format": "single_elimination",
+  "best_of": 3,
+  "timezone": null,
+  "teams": [
+    {
+      "id": "chosen1s",
+      "name": "Chosen1s",
+      "seed": 1
+    },
+    {
+      "id": "lightsout",
+      "name": "Lightsout Esports",
+      "seed": 2
+    },
+    {
+      "id": "rogue",
+      "name": "Rogue",
+      "seed": 3
+    },
+    {
+      "id": "nightmare-city",
+      "name": "Nightmare City",
+      "seed": 4
+    },
+    {
+      "id": "the-coalition",
+      "name": "The Coalition",
+      "seed": 5
+    },
+    {
+      "id": "heartbreak",
+      "name": "Heartbreak",
+      "seed": 6
+    },
+    {
+      "id": "xv",
+      "name": "X.V",
+      "seed": 7
+    },
+    {
+      "id": "above-all",
+      "name": "Above All",
+      "seed": 8
+    },
+    {
+      "id": "bucket-chasers",
+      "name": "Bucket Chasers",
+      "seed": 9
+    },
+    {
+      "id": "elevate-2k",
+      "name": "Elevate 2K",
+      "seed": 10
+    },
+    {
+      "id": "luv-twelve",
+      "name": "LUV TWELVE",
+      "seed": 11
+    },
+    {
+      "id": "ptsd",
+      "name": "P.T.S.D.",
+      "seed": 12
+    }
+  ],
+  "opening_round_byes": [
+    "chosen1s",
+    "lightsout",
+    "rogue",
+    "nightmare-city"
+  ],
+  "series": [
+    {
+      "id": "R1-1",
+      "round": "opening",
+      "slots": [
+        {
+          "team_id": "above-all"
+        },
+        {
+          "team_id": "bucket-chasers"
+        }
+      ],
+      "best_of": 3,
+      "status": "completed",
+      "winner_id": "above-all",
+      "wins": [
+        2,
+        0
+      ],
+      "games": []
+    },
+    {
+      "id": "R1-2",
+      "round": "opening",
+      "slots": [
+        {
+          "team_id": "the-coalition"
+        },
+        {
+          "team_id": "ptsd"
+        }
+      ],
+      "best_of": 3,
+      "status": "completed",
+      "winner_id": "ptsd",
+      "wins": [
+        0,
+        2
+      ],
+      "games": []
+    },
+    {
+      "id": "R1-3",
+      "round": "opening",
+      "slots": [
+        {
+          "team_id": "xv"
+        },
+        {
+          "team_id": "elevate-2k"
+        }
+      ],
+      "best_of": 3,
+      "status": "completed",
+      "winner_id": "elevate-2k",
+      "wins": [
+        0,
+        2
+      ],
+      "games": []
+    },
+    {
+      "id": "R1-4",
+      "round": "opening",
+      "slots": [
+        {
+          "team_id": "heartbreak"
+        },
+        {
+          "team_id": "luv-twelve"
+        }
+      ],
+      "best_of": 3,
+      "status": "completed",
+      "winner_id": "luv-twelve",
+      "wins": [
+        0,
+        2
+      ],
+      "games": []
+    },
+    {
+      "id": "QF1",
+      "round": "quarterfinal",
+      "slots": [
+        {
+          "team_id": "chosen1s"
+        },
+        {
+          "winner_of": "R1-1"
+        }
+      ],
+      "best_of": 3,
+      "status": "completed",
+      "winner_id": "above-all",
+      "wins": [
+        0,
+        2
+      ],
+      "games": []
+    },
+    {
+      "id": "QF2",
+      "round": "quarterfinal",
+      "slots": [
+        {
+          "team_id": "nightmare-city"
+        },
+        {
+          "winner_of": "R1-2"
+        }
+      ],
+      "best_of": 3,
+      "status": "pending",
+      "winner_id": null,
+      "wins": null,
+      "games": []
+    },
+    {
+      "id": "QF3",
+      "round": "quarterfinal",
+      "slots": [
+        {
+          "team_id": "lightsout"
+        },
+        {
+          "winner_of": "R1-3"
+        }
+      ],
+      "best_of": 3,
+      "status": "pending",
+      "winner_id": null,
+      "wins": null,
+      "games": []
+    },
+    {
+      "id": "QF4",
+      "round": "quarterfinal",
+      "slots": [
+        {
+          "team_id": "rogue"
+        },
+        {
+          "winner_of": "R1-4"
+        }
+      ],
+      "best_of": 3,
+      "status": "pending",
+      "winner_id": null,
+      "wins": null,
+      "games": []
+    },
+    {
+      "id": "SF1",
+      "round": "semifinal",
+      "slots": [
+        {
+          "winner_of": "QF1"
+        },
+        {
+          "winner_of": "QF2"
+        }
+      ],
+      "best_of": 3,
+      "status": "pending",
+      "winner_id": null,
+      "wins": null,
+      "games": []
+    },
+    {
+      "id": "SF2",
+      "round": "semifinal",
+      "slots": [
+        {
+          "winner_of": "QF3"
+        },
+        {
+          "winner_of": "QF4"
+        }
+      ],
+      "best_of": 3,
+      "status": "pending",
+      "winner_id": null,
+      "wins": null,
+      "games": []
+    },
+    {
+      "id": "F1",
+      "round": "final",
+      "slots": [
+        {
+          "winner_of": "SF1"
+        },
+        {
+          "winner_of": "SF2"
+        }
+      ],
+      "best_of": 3,
+      "status": "pending",
+      "winner_id": null,
+      "wins": null,
+      "games": []
+    }
+  ]
+}
