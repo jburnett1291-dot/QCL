@@ -80,15 +80,19 @@ def _json_bytes(value) -> bytes:
     return (json.dumps(value, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
 
 
-def _select(st, label, options, key, preferred=None, format_func=str):
-    options = list(options)
+def _select(st, label: str, options: list[str], key: str, preferred: str | None = None, **kwargs):
     if not options:
-        return None
-    _ss = st.session_state if not callable(getattr(st, 'session_state', None)) else {}
-    if (key not in _ss) or (_ss[key] not in options):
-        st.session_state[key] = preferred if preferred in options else options[0]
-    return st.selectbox(label, options, key=key, format_func=format_func)
-
+        return st.selectbox(label, options=[], key=key, **kwargs)
+    default_val = preferred if (preferred in options) else options[0]
+    _ss = getattr(st, "session_state", None)
+    if _ss is not None and not callable(_ss):
+        try:
+            if key in _ss and _ss[key] in options:
+                default_val = _ss[key]
+        except Exception:
+            pass
+    idx = options.index(default_val)
+    return st.selectbox(label, options=options, index=idx, key=key, **kwargs)
 
 def _gate(st, user, config) -> bool:
     uid = str((user or {}).get("id") or "")
