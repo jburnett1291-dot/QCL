@@ -4112,7 +4112,7 @@ def _render_news():
 
     # 4. Build live Sheet stat leaders for ticker + pulse cards
     leader_cards = []
-    ticker_items = [_html.escape(str(p["title"])) for p in (editorial_posts + series_posts)[:8]]
+    ticker_items = [_html.escape(str(p["title"])) for p in (series_posts + editorial_posts)[:8]]
     if p_stats_df is not None and not p_stats_df.empty:
         for col, label, unit in [
             ("PTS", "SCORING LEADER", "PPG"),
@@ -4530,9 +4530,20 @@ def _render_news():
     if not posts and not active_matchups:
         st.info("No announcements have been posted yet. Check back for league and season updates.")
     else:
-        hero = editorial_posts[0] if editorial_posts else series_posts[0]
-        remaining_editorial = editorial_posts[1:] if editorial_posts else []
-        remaining_series = series_posts if editorial_posts else series_posts[1:]
+        pinned_editorial = [p for p in editorial_posts if p.get("pinned")]
+        unpinned_editorial = [p for p in editorial_posts if not p.get("pinned")]
+        if pinned_editorial:
+            hero = pinned_editorial[0]
+            remaining_editorial = pinned_editorial[1:] + unpinned_editorial
+            remaining_series = series_posts
+        elif series_posts:
+            hero = series_posts[0]
+            remaining_editorial = unpinned_editorial
+            remaining_series = series_posts[1:]
+        else:
+            hero = unpinned_editorial[0]
+            remaining_editorial = unpinned_editorial[1:]
+            remaining_series = []
 
         hero_title = _html.escape(str(hero["title"]))
         hero_date = _html.escape(_fmt_dt(hero.get("date")))
