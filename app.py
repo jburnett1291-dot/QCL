@@ -4540,36 +4540,41 @@ def _render_news():
             hero = series_posts[0]
             remaining_editorial = unpinned_editorial
             remaining_series = series_posts[1:]
-        else:
+        elif unpinned_editorial:
             hero = unpinned_editorial[0]
             remaining_editorial = unpinned_editorial[1:]
             remaining_series = []
+        else:
+            hero = None
+            remaining_editorial = []
+            remaining_series = []
 
-        hero_title = _html.escape(str(hero["title"]))
-        hero_date = _html.escape(_fmt_dt(hero.get("date")))
-        hero_cat = _html.escape(
-            str(hero.get("category") or hero.get("tag") or ("Tournament Upset" if "sweep" in str(hero.get("id", "")).lower() else "Front Page"))
-        )
-        hero_body = _md_to_html(str(hero["body"]))
-        badge_left = (
-            '<span class="qspn-badge-gold">📌 Pinned Dispatch</span>'
-            if hero.get("pinned")
-            else '<span class="qspn-badge-gold">🔥 Cover Story</span>'
-        )
-        hero_strip = _stat_strip_html(hero.get("_teams"), hero.get("_h2h"))
+        if hero is not None:
+            hero_title = _html.escape(str(hero["title"]))
+            hero_date = _html.escape(_fmt_dt(hero.get("date")))
+            hero_cat = _html.escape(
+                str(hero.get("category") or hero.get("tag") or ("Tournament Upset" if "sweep" in str(hero.get("id", "")).lower() else "Front Page"))
+            )
+            hero_body = _md_to_html(str(hero["body"]))
+            badge_left = (
+                '<span class="qspn-badge-gold">📌 Pinned Dispatch</span>'
+                if hero.get("pinned")
+                else '<span class="qspn-badge-gold">🔥 Cover Story</span>'
+            )
+            hero_strip = _stat_strip_html(hero.get("_teams"), hero.get("_h2h"))
 
-        st.markdown(
-            f"""
-            <div class="qspn-hero">
-                <div>{badge_left}<span class="qspn-badge-cyan">{hero_cat}</span></div>
-                <div class="qspn-hero-title">{hero_title}</div>
-                <div class="qspn-meta">🎙️ QSPN Desk &nbsp;•&nbsp; 🕒 {hero_date}</div>
-                <div class="qspn-body">{hero_body}</div>
-                {hero_strip}
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
+            st.markdown(
+                f"""
+                <div class="qspn-hero">
+                    <div>{badge_left}<span class="qspn-badge-cyan">{hero_cat}</span></div>
+                    <div class="qspn-hero-title">{hero_title}</div>
+                    <div class="qspn-meta">🎙️ QSPN Desk &nbsp;•&nbsp; 🕒 {hero_date}</div>
+                    <div class="qspn-body">{hero_body}</div>
+                    {hero_strip}
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
 
         # QsPaper Bracket Collision Watch + Live Sheet Stat Race (2-Column Broadcast Desk)
         if active_matchups or (p_stats_df is not None and not p_stats_df.empty):

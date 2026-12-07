@@ -48,7 +48,7 @@ ROUTES = {
         renderer="_render_mobile_hub",
     ),
     "📰 News & Updates": Route(
-        phase="before_stats",
+        phase="after_loader",
         renderer="_render_news",
     ),
     "📝 Register": Route(
