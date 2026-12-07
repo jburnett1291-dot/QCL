@@ -1567,7 +1567,14 @@ def _render_bracket_section(st, user, config, http, token, repo, branch, snapsho
         sd = tm.get("seed")
         return f"#{sd} {tm['name']}" if sd is not None else str(tm["name"])
 
-    for r_key, r_label in [("final", "🔥 Championship Finals"), ("semifinal", "Semifinals"), ("quarterfinal", "Quarterfinals"), ("opening", "Opening Round")]:
+    round_order = [
+        ("final", "🔥 Championship Finals"),
+        ("semifinal", "Semifinals"),
+        ("quarterfinal", "Quarterfinals"),
+        ("opening", "Opening Round"),
+    ]
+
+    for r_key, r_label in round_order:
         r_items = [s for s in series_list if s.get("round") == r_key]
         if not r_items:
             continue
@@ -1587,17 +1594,41 @@ def _render_bracket_section(st, user, config, http, token, repo, branch, snapsho
                 b1, b2, b3 = st.columns([2, 2, 1.3])
                 verb = "🏆 Crown" if r_key == "final" else "✅ Advance"
                 if b1.button(f"{verb} {t_a}", key=f"{root_key}_br_a_{s['id']}", type="primary" if r_key == "final" else "secondary", use_container_width=True):
-                    s["status"], s["winner_id"], s["wins"] = "completed", p_ids[0], [target, 0]
+                    s["status"] = "completed"
+                    s["winner_id"] = p_ids[0]
+                    s["wins"] = [target, 0]
                     t_path.write_text(json.dumps(t_data, indent=2) + "\n", encoding="utf-8")
-                    _publish(st, user, config, http, token, repo, branch, snapshot, [{"path": "qcl_tournament.json", "action": "write", "content": _json_bytes(t_data)}], f"Bracket: {t_a} wins {s['id']}", root_key, f"Saved! {t_a} won {s['id']}.")
+                    _publish(
+                        st, user, config, http, token, repo, branch, snapshot,
+                        [{"path": "qcl_tournament.json", "action": "write", "content": _json_bytes(t_data)}],
+                        f"Bracket update: {t_a} wins {s['id']}",
+                        root_key,
+                        f"Saved! {t_a} marked winner of {s['id']}.",
+                    )
                 if b2.button(f"{verb} {t_b}", key=f"{root_key}_br_b_{s['id']}", type="primary" if r_key == "final" else "secondary", use_container_width=True):
-                    s["status"], s["winner_id"], s["wins"] = "completed", p_ids[1], [0, target]
+                    s["status"] = "completed"
+                    s["winner_id"] = p_ids[1]
+                    s["wins"] = [0, target]
                     t_path.write_text(json.dumps(t_data, indent=2) + "\n", encoding="utf-8")
-                    _publish(st, user, config, http, token, repo, branch, snapshot, [{"path": "qcl_tournament.json", "action": "write", "content": _json_bytes(t_data)}], f"Bracket: {t_b} wins {s['id']}", root_key, f"Saved! {t_b} won {s['id']}.")
-                if b3.button("⏳ Clear", key=f"{root_key}_br_p_{s['id']}", use_container_width=True):
-                    s["status"], s["winner_id"], s["wins"] = "pending", None, None
+                    _publish(
+                        st, user, config, http, token, repo, branch, snapshot,
+                        [{"path": "qcl_tournament.json", "action": "write", "content": _json_bytes(t_data)}],
+                        f"Bracket update: {t_b} wins {s['id']}",
+                        root_key,
+                        f"Saved! {t_b} marked winner of {s['id']}.",
+                    )
+                if b3.button("⏳ Clear Winner", key=f"{root_key}_br_p_{s['id']}", use_container_width=True):
+                    s["status"] = "pending"
+                    s["winner_id"] = None
+                    s["wins"] = None
                     t_path.write_text(json.dumps(t_data, indent=2) + "\n", encoding="utf-8")
-                    _publish(st, user, config, http, token, repo, branch, snapshot, [{"path": "qcl_tournament.json", "action": "write", "content": _json_bytes(t_data)}], f"Bracket: {s['id']} pending", root_key, f"Saved! {s['id']} cleared.")
+                    _publish(
+                        st, user, config, http, token, repo, branch, snapshot,
+                        [{"path": "qcl_tournament.json", "action": "write", "content": _json_bytes(t_data)}],
+                        f"Bracket update: {s['id']} set to pending",
+                        root_key,
+                        f"Saved! {s['id']} reset to pending (no winner).",
+                    )
 
 
 def _normalize_tags(raw_val, default_type="Regular Season") -> list[str]:
@@ -1613,21 +1644,31 @@ def _normalize_tags(raw_val, default_type="Regular Season") -> list[str]:
 
 def _render_tag_games_section(st, user, config, http, token, repo, branch, snapshot, frame, root_key):
     st.subheader("🎯 Tag Games — Regular Season, Tournament, and/or Playoffs")
-    st.caption("All games ALWAYS count toward total player & team stats. Toggle one or more tags ON/OFF per game.")
+    st.caption(
+        "All games ALWAYS count toward total player & team stats. Toggle one or more tags ON/OFF per game "
+        "(a game can count toward **Regular Season**, **Tournament**, **Playoffs**, or **any combination**)."
+    )
 
     ov_path = Path(__file__).resolve().with_name("game_overrides.json")
-    ov_doc = _read_json_file(http, token, repo, snapshot, "game_overrides.json", json.loads(ov_path.read_text(encoding="utf-8")) if ov_path.exists() else {"overrides": {}})
+    ov_doc = _read_json_file(
+        http, token, repo, snapshot, "game_overrides.json",
+        json.loads(ov_path.read_text(encoding="utf-8")) if ov_path.exists() else {"overrides": {}}
+    )
     overrides = ov_doc.get("overrides") if isinstance(ov_doc, dict) else {}
     if not isinstance(overrides, dict):
         overrides = {}
 
     if frame.empty or "Type" not in frame.columns:
-        st.info("No sheet games loaded yet.")
+        st.info("No sheet games loaded yet. Click **Refresh Data** in the sidebar first.")
         return
 
     t_rows = frame[frame["Type"].astype(str).str.strip().str.lower() == "team"].copy()
     if "Game Edition" in t_rows.columns and t_rows["Game Edition"].astype(str).str.upper().str.contains("2K27", na=False).any():
         t_rows = t_rows[t_rows["Game Edition"].astype(str).str.upper().str.contains("2K27", na=False)]
+
+    if t_rows.empty:
+        st.info("No 2K27 games found in the sheet yet.")
+        return
 
     games = []
     for (ed, sn, gid), grp in t_rows.groupby(["Game Edition", "Season", "Game_ID"], sort=False):
@@ -1637,47 +1678,72 @@ def _render_tag_games_section(st, user, config, http, token, repo, branch, snaps
         gid_int = int(gid)
         ov_key = f"{ed}|{sn}|{gid_int}"
         default_t = str(r1.get("Game_Type", "Regular Season")).split(",")[0].strip()
+        tags = _normalize_tags(overrides.get(ov_key), default_t)
         games.append({
             "ov_key": ov_key,
             "gid": gid_int,
             "label": f"Game #{gid_int}: {r1['Team Name']} ({int(r1.get('PTS', 0))}) vs. {r2['Team Name']} ({int(r2.get('PTS', 0))})",
-            "tags": _normalize_tags(overrides.get(ov_key), default_t),
+            "tags": tags,
             "is_overridden": ov_key in overrides,
         })
 
     games.sort(key=lambda x: x["gid"], reverse=True)
     for g in games:
         tags = g["tags"]
-        badges = [b for k, b in [("Regular Season", "📅 Reg Season"), ("Tournament", "🏆 Tournament"), ("Playoffs", "👑 Playoffs")] if k in tags]
+        badges = []
+        if "Regular Season" in tags:
+            badges.append("📅 Regular Season")
+        if "Tournament" in tags:
+            badges.append("🏆 Tournament")
+        if "Playoffs" in tags:
+            badges.append("👑 Playoffs")
+        badge_str = " + ".join(badges)
+
         with st.container(border=True):
             c1, c2, c3, c4, c5 = st.columns([3.0, 1.35, 1.35, 1.3, 0.9])
-            c1.markdown(f"**{g['label']}**  \nActive: **{' + '.join(badges)}**")
+            c1.markdown(f"**{g['label']}**  \nActive tags: **{badge_str}**")
 
-            def _toggle(tag_name, cur_tags=tags, key_str=g["ov_key"], game_num=g["gid"]):
-                nt = list(cur_tags)
-                if tag_name in nt:
-                    if len(nt) > 1:
-                        nt.remove(tag_name)
+            def _toggle_tag(target_tag):
+                new_tags = list(tags)
+                if target_tag in new_tags:
+                    if len(new_tags) > 1:
+                        new_tags.remove(target_tag)
                 else:
-                    nt.append(tag_name)
-                overrides[key_str] = nt
-                doc = {"overrides": overrides}
-                ov_path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+                    new_tags.append(target_tag)
+                overrides[g["ov_key"]] = new_tags
+                new_doc = {"overrides": overrides}
+                ov_path.write_text(json.dumps(new_doc, indent=2) + "\n", encoding="utf-8")
                 st.cache_data.clear()
-                _publish(st, user, config, http, token, repo, branch, snapshot, [{"path": "game_overrides.json", "action": "write", "content": _json_bytes(doc)}], f"Tag Game #{game_num}: {', '.join(nt)}", root_key, f"Saved! Game #{game_num}: {' + '.join(nt)}.")
+                _publish(
+                    st, user, config, http, token, repo, branch, snapshot,
+                    [{"path": "game_overrides.json", "action": "write", "content": _json_bytes(new_doc)}],
+                    f"Update tags for Game #{g['gid']}: {', '.join(new_tags)}",
+                    root_key,
+                    f"Saved! Game #{g['gid']} tagged as: {' + '.join(new_tags)}.",
+                )
 
-            if c2.button(f"{'✅' if 'Regular Season' in tags else '➕'} Reg Season", key=f"{root_key}_rs_{g['ov_key']}", type="primary" if "Regular Season" in tags else "secondary", use_container_width=True):
-                _toggle("Regular Season")
-            if c3.button(f"{'✅' if 'Tournament' in tags else '➕'} Tournament", key=f"{root_key}_tr_{g['ov_key']}", type="primary" if "Tournament" in tags else "secondary", use_container_width=True):
-                _toggle("Tournament")
-            if c4.button(f"{'✅' if 'Playoffs' in tags else '➕'} Playoffs", key=f"{root_key}_po_{g['ov_key']}", type="primary" if "Playoffs" in tags else "secondary", use_container_width=True):
-                _toggle("Playoffs")
-            if c5.button("↩️", key=f"{root_key}_x_{g['ov_key']}", help="Reset to Auto", use_container_width=True, disabled=not g["is_overridden"]):
+            rs_on = "Regular Season" in tags
+            tr_on = "Tournament" in tags
+            po_on = "Playoffs" in tags
+
+            if c2.button(f"{'✅' if rs_on else '➕'} Reg Season", key=f"{root_key}_tg_rs_{g['ov_key']}", type="primary" if rs_on else "secondary", use_container_width=True):
+                _toggle_tag("Regular Season")
+            if c3.button(f"{'✅' if tr_on else '➕'} Tournament", key=f"{root_key}_tg_tr_{g['ov_key']}", type="primary" if tr_on else "secondary", use_container_width=True):
+                _toggle_tag("Tournament")
+            if c4.button(f"{'✅' if po_on else '➕'} Playoffs", key=f"{root_key}_tg_po_{g['ov_key']}", type="primary" if po_on else "secondary", use_container_width=True):
+                _toggle_tag("Playoffs")
+            if c5.button("↩️", key=f"{root_key}_tg_x_{g['ov_key']}", help="Reset to Auto", use_container_width=True, disabled=not g["is_overridden"]):
                 overrides.pop(g["ov_key"], None)
-                doc = {"overrides": overrides}
-                ov_path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+                new_doc = {"overrides": overrides}
+                ov_path.write_text(json.dumps(new_doc, indent=2) + "\n", encoding="utf-8")
                 st.cache_data.clear()
-                _publish(st, user, config, http, token, repo, branch, snapshot, [{"path": "game_overrides.json", "action": "write", "content": _json_bytes(doc)}], f"Reset Game #{g['gid']}", root_key, f"Reset Game #{g['gid']} to auto.")
+                _publish(
+                    st, user, config, http, token, repo, branch, snapshot,
+                    [{"path": "game_overrides.json", "action": "write", "content": _json_bytes(new_doc)}],
+                    f"Reset Game #{g['gid']} tags",
+                    root_key,
+                    f"Reset Game #{g['gid']} tags to auto.",
+                )
 
 
 # ---------------------------------------------------------------------------
