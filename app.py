@@ -3734,21 +3734,22 @@ def _render_news():
                 return canon
         return raw
 
-    # 1. Pull active Google Sheets DataFrame (load_data() returns a dict with 'df')
-    df_source = globals().get("full_df")
+    # 1. Pull active Google Sheets DataFrame directly from load_data() first
+    df_source = None
+    try:
+        loaded = load_data()
+        if isinstance(loaded, dict):
+            df_source = loaded.get("df") if isinstance(loaded.get("df"), pd.DataFrame) else next((v for v in loaded.values() if isinstance(v, pd.DataFrame) and not v.empty), None)
+        elif isinstance(loaded, tuple):
+            df_source = loaded[0]
+        else:
+            df_source = loaded
+    except Exception:
+        df_source = None
+    if df_source is None or getattr(df_source, "empty", True):
+        df_source = globals().get("full_df")
     if df_source is None or getattr(df_source, "empty", True):
         df_source = globals().get("all_editions_df")
-    if df_source is None or getattr(df_source, "empty", True):
-        try:
-            loaded = load_data()
-            if isinstance(loaded, dict):
-                df_source = next((v for v in loaded.values() if isinstance(v, pd.DataFrame) and not v.empty), None)
-            elif isinstance(loaded, tuple):
-                df_source = loaded[0]
-            else:
-                df_source = loaded
-        except Exception:
-            df_source = None
 
     work_df = None
     p_stats_df = None
