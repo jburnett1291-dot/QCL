@@ -4064,8 +4064,7 @@ def _render_news():
                 glist.sort(key=lambda x: x["gid_num"])
                 t1_name = glist[-1]["w_name"]
                 t2_name = glist[-1]["l_name"]
-                if t1_name.lower() in existing_titles_low and t2_name.lower() in existing_titles_low:
-                    continue
+                pass
                 t1_canon = _canonical_team(t1_name)
                 w1 = sum(1 for g in glist if g["w_canon"] == t1_canon)
                 w2 = len(glist) - w1
@@ -4100,13 +4099,15 @@ def _render_news():
                     "_is_upset": False,
                 })
 
-    series_posts = auto_sheet_posts + [p for p in posts if p.get("series_id")]
+    manual_series = [p for p in posts if p.get("series_id")]
+    manual_series.sort(key=lambda p: str(p.get("date", "")), reverse=True)
+    series_posts = auto_sheet_posts + manual_series
     editorial_posts = [p for p in posts if not p.get("series_id")]
     editorial_posts.sort(key=lambda p: str(p.get("date", "")), reverse=True)
     editorial_posts = [p for p in editorial_posts if p.get("pinned")] + [
         p for p in editorial_posts if not p.get("pinned")
     ]
-    series_posts.sort(key=lambda p: str(p.get("date", "")), reverse=True)
+    posts = editorial_posts + series_posts
 
     # 4. Build live Sheet stat leaders for ticker + pulse cards
     leader_cards = []
