@@ -3682,6 +3682,135 @@ st.markdown("""
 
 
 # =============================================================================
+
+
+def _qcl_adv_game_metrics(row_a, row_b):
+    def _num(r, k, default=0.0):
+        try:
+            v = r.get(k, default)
+            return float(default if v is None or str(v).strip() == "" else v)
+        except Exception:
+            return float(default)
+
+    pts_a, pts_b = _num(row_a, "PTS"), _num(row_b, "PTS")
+    fga_a, fga_b = _num(row_a, "FGA"), _num(row_b, "FGA")
+    fgm_a, fgm_b = _num(row_a, "FGM"), _num(row_b, "FGM")
+    tpm_a, tpm_b = _num(row_a, "3PM"), _num(row_b, "3PM")
+    fta_a, fta_b = _num(row_a, "FTA"), _num(row_b, "FTA")
+    to_a, to_b = _num(row_a, "TO"), _num(row_b, "TO")
+    ast_a, ast_b = _num(row_a, "AST"), _num(row_b, "AST")
+
+    poss_a = max(1.0, fga_a + 0.44 * fta_a + to_a)
+    poss_b = max(1.0, fga_b + 0.44 * fta_b + to_b)
+    pace = round((poss_a + poss_b) / 2.0, 1)
+
+    ortg_a = round((pts_a / poss_a) * 100.0, 1)
+    drtg_a = round((pts_b / poss_b) * 100.0, 1)
+    net_a = round(ortg_a - drtg_a, 1)
+
+    ortg_b = round((pts_b / poss_b) * 100.0, 1)
+    drtg_b = round((pts_a / poss_a) * 100.0, 1)
+    net_b = round(ortg_b - drtg_b, 1)
+
+    efg_a = round(((fgm_a + 0.5 * tpm_a) / fga_a) * 100.0, 1) if fga_a > 0 else 0.0
+    efg_b = round(((fgm_b + 0.5 * tpm_b) / fga_b) * 100.0, 1) if fga_b > 0 else 0.0
+
+    tsa = 2.0 * (fga_a + 0.44 * fta_a)
+    tsb = 2.0 * (fga_b + 0.44 * fta_b)
+    ts_a = round((pts_a / tsa) * 100.0, 1) if tsa > 0 else 0.0
+    ts_b = round((pts_b / tsb) * 100.0, 1) if tsb > 0 else 0.0
+
+    ast_to_a = round(ast_a / max(1.0, to_a), 2)
+    ast_to_b = round(ast_b / max(1.0, to_b), 2)
+
+    return {
+        "pace": pace,
+        "ortg_a": ortg_a, "drtg_a": drtg_a, "net_a": net_a, "efg_a": efg_a, "ts_a": ts_a, "ast_to_a": ast_to_a,
+        "ortg_b": ortg_b, "drtg_b": drtg_b, "net_b": net_b, "efg_b": efg_b, "ts_b": ts_b, "ast_to_b": ast_to_b,
+    }
+
+
+def _qcl_game_flow_writeup(w_name, l_name, w_pts, l_pts, w_fg, l_fg, w_3p, l_3p, top_line, adv):
+    cache_path = Path(__file__).resolve().with_name("qcl_recap_cache.json")
+    cache = {}
+    try:
+        if cache_path.exists():
+            cache = json.loads(cache_path.read_text(encoding="utf-8"))
+    except Exception:
+        cache = {}
+    sig = f"{w_name}|{l_name}|{w_pts}-{l_pts}|{w_fg}|{l_fg}|{w_3p}|{l_3p}|{top_line}|{adv['ortg_a']}|{adv['net_a']}"
+    if sig in cache:
+        return cache[sig]
+
+    diff = abs(w_pts - l_pts)
+    tempo_note = "high-octane track meet" if adv["pace"] >= 75 else "controlled half-court battle"
+    margin_note = "wire-to-wire grind / crunch-time finish" if diff <= 6 else ("control in the second half" if diff <= 14 else "statement blowout from tip to buzzer")
+    fallback = (
+        f"**Game Flow:** {w_name} edged/pulled away against {l_name} ({w_pts}–{l_pts}) in a {tempo_note} ({adv['pace']} Pace) marked by {margin_note}. "
+        f"{w_name} posted a {adv['ortg_a']} ORtg / {adv['drtg_a']} DRtg ({'+' if adv['net_a'] >= 0 else ''}{adv['net_a']} NetRtg) on {adv['efg_a']}% eFG ({w_fg} FG, {w_3p} 3PT) with a {adv['ast_to_a']} AST/TO ratio, "
+        f"while {l_name} logged a {adv['ortg_b']} ORtg ({adv['efg_b']}% eFG, {l_fg} FG, {l_3p} 3PT)."
+        + (f" **Game MVP:** {top_line}." if top_line else "")
+    )
+
+    g_key = ""
+    try:
+        if "st" in globals() and hasattr(st, "secrets"):
+            g_key = str(st.secrets.get("GROQ_API_KEY") or "").strip()
+    except Exception:
+        pass
+    if not g_key:
+        import os as _os_loc
+        g_key = str(_os_loc.environ.get("GROQ_API_KEY") or "").strip()
+
+    if g_key:
+        try:
+            import requests as _req_loc
+            prompt = (
+                "Write a punchy 2-3 sentence ESPN/QsPaper basketball game flow and key stats recap for this NBA 2K Pro-Am box score. "
+                "Do not invent scores or stats beyond what is provided:\n"
+                f"Final: {w_name} {w_pts}, {l_name} {l_pts}\n"
+                f"{w_name}: FG {w_fg}, 3PT {w_3p}, ORtg {adv['ortg_a']}, DRtg {adv['drtg_a']}, NetRtg {adv['net_a']}, eFG% {adv['efg_a']}%, TS% {adv['ts_a']}%, AST/TO {adv['ast_to_a']}\n"
+                f"{l_name}: FG {l_fg}, 3PT {l_3p}, ORtg {adv['ortg_b']}, DRtg {adv['drtg_b']}, NetRtg {adv['net_b']}, eFG% {adv['efg_b']}%, TS% {adv['ts_b']}%, AST/TO {adv['ast_to_b']}\n"
+                f"Pace: {adv['pace']} | Top Performer: {top_line or 'Balanced team effort'}"
+            )
+            models_to_try = ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
+            try:
+                mr = _req_loc.get("https://api.groq.com/openai/v1/models", headers={"Authorization": f"Bearer {g_key}"}, timeout=6)
+                if mr.ok:
+                    for m in mr.json().get("data", []):
+                        mid = str(m.get("id") or "")
+                        if mid and mid not in models_to_try and "whisper" not in mid.lower() and "guard" not in mid.lower() and "tts" not in mid.lower():
+                            models_to_try.append(mid)
+                            break
+            except Exception:
+                pass
+            for mid in models_to_try:
+                rr = _req_loc.post(
+                    "https://api.groq.com/openai/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {g_key}", "Content-Type": "application/json"},
+                    json={
+                        "model": mid,
+                        "temperature": 0.4,
+                        "max_tokens": 180,
+                        "messages": [{"role": "user", "content": prompt}],
+                    },
+                    timeout=15,
+                )
+                if rr.ok:
+                    txt = (rr.json()["choices"][0]["message"]["content"] or "").strip()
+                    if txt:
+                        cache[sig] = txt
+                        try:
+                            cache_path.write_text(json.dumps(cache, indent=2), encoding="utf-8")
+                        except Exception:
+                            pass
+                        return txt
+        except Exception:
+            pass
+
+    return fallback
+
+
 def _render_news():
     """QSPN Broadcast Newsroom & QsPaper Front Page powered by Sheets & Tournament Engine."""
     import html as _html
@@ -4082,11 +4211,27 @@ def _render_news():
                     g0 = glist[0]
                     headline = f"{g0['w_name']} defeats {g0['l_name']} ({g0['w_pts']}–{g0['l_pts']})"
 
-                score_lines = [
-                    f"• **Game #{g['gid']}:** **{g['w_name']} {g['w_pts']}**, {g['l_name']} {g['l_pts']} (FG {g['w_fg']} · 3PT {g['w_3p']})"
-                    + (f" — *{g['top_line']}*" if g["top_line"] else "")
-                    for g in glist
-                ]
+                score_lines = []
+                for g in glist:
+                    adv_m = _qcl_adv_game_metrics(w_row if g["w_name"] == w_name else l_row, l_row if g["w_name"] == w_name else w_row)
+                    flow_txt = _qcl_game_flow_writeup(
+                        g["w_name"], g["l_name"], g["w_pts"], g["l_pts"],
+                        g["w_fg"], g["l_fg"], g["w_3p"], g["l_3p"], g["top_line"], adv_m
+                    )
+                    adv_line = (
+                        f"  - **Adv Stats ({g['w_name']} / {g['l_name']}):** "
+                        f"Pace `{adv_m['pace']}` · ORtg `{adv_m['ortg_a']}` / `{adv_m['ortg_b']}` · "
+                        f"DRtg `{adv_m['drtg_a']}` / `{adv_m['drtg_b']}` · "
+                        f"NetRtg `{'+' if adv_m['net_a'] >= 0 else ''}{adv_m['net_a']}` / `{'+' if adv_m['net_b'] >= 0 else ''}{adv_m['net_b']}` · "
+                        f"eFG% `{adv_m['efg_a']}%` / `{adv_m['efg_b']}%` · "
+                        f"TS% `{adv_m['ts_a']}%` / `{adv_m['ts_b']}%` · "
+                        f"AST/TO `{adv_m['ast_to_a']}` / `{adv_m['ast_to_b']}`"
+                    )
+                    score_lines.append(
+                        f"• **Game #{g['gid']}:** **{g['w_name']} {g['w_pts']}**, {g['l_name']} {g['l_pts']} (FG {g['w_fg']} · 3PT {g['w_3p']})"
+                        + (f" — *{g['top_line']}*" if g["top_line"] else "")
+                        + f"\n  - {flow_txt}\n{adv_line}"
+                    )
                 s_a = _team_snapshot(t1_name)
                 s_b = _team_snapshot(t2_name)
                 auto_sheet_posts.append({

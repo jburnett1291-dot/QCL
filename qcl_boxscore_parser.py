@@ -190,3 +190,72 @@ def extract_boxscore_from_image(image_bytes: bytes, mime_type: str, api_key: str
     resp.raise_for_status()
     raw_text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
     return json.loads(raw_text)
+
+
+def _groq_vision_models(api_key: str) -> list[str]:
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    preferred = [
+        "meta-llama/llama-4-scout-17b-16e-instruct",
+        "meta-llama/llama-4-maverick-17b-128e-instruct",
+    ]
+    discovered = []
+    try:
+        r = requests.get("https://api.groq.com/openai/v1/models", headers=headers, timeout=10)
+        if r.ok:
+            for item in r.json().get("data", []):
+                mid = str(item.get("id") or "")
+                low = mid.lower()
+                if any(k in low for k in ("vision", "scout", "maverick", "vl", "pixtral", "llava", "4-")):
+                    if mid not in discovered:
+                        discovered.append(mid)
+    except Exception:
+        pass
+    out = []
+    for m in preferred + discovered:
+        if m not in out:
+            out.append(m)
+    return out
+
+
+def extract_boxscore_from_groq(image_bytes: bytes, mime_type: str, api_key: str) -> dict:
+    prompt = (
+        "Extract the exact NBA 2K Pro-Am GAME STATS box score from this screenshot as strict JSON. "
+        "Return ONLY valid JSON with keys: "
+        '{"team_a": {"team_name": str, "team_grd": str, "quarters": [q1, q2, q3, q4], '
+        '"totals": {"PTS": int, "REB": int, "AST": int, "STL": int, "BLK": int, "FOULS": int, "TO": int, '
+        '"FGM": int, "FGA": int, "3PM": int, "3PA": int, "FTM": int, "FTA": int}, '
+        '"players": [{"name": str, "GRD": str, "PTS": int, "REB": int, "AST": int, "STL": int, "BLK": int, '
+        '"FOULS": int, "TO": int, "FGM": int, "FGA": int, "3PM": int, "3PA": int, "FTM": int, "FTA": int}]}, '
+        '"team_b": {same structure}}. '
+        "Top team is team_a (top quarter row), bottom team is team_b (bottom quarter row). "
+        "Split FGM/FGA, 3PM/3PA, and FTM/FTA into separate integer fields."
+    )
+    b64_url = f"data:{mime_type or 'image/jpeg'};base64,{base64.b64encode(image_bytes).decode('ascii')}"
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    last_err = None
+    for model_id in _groq_vision_models(api_key):
+        payload = {
+            "model": model_id,
+            "temperature": 0.0,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": prompt},
+                        {"type": "image_url", "image_url": {"url": b64_url}},
+                    ],
+                }
+            ],
+        }
+        try:
+            resp = requests.post("https://api.groq.com/openai/v1/chat/completions", headers=headers, json=payload, timeout=35)
+            if not resp.ok:
+                last_err = RuntimeError(f"Groq model {model_id} returned {resp.status_code}: {resp.text[:180]}")
+                continue
+            raw_text = resp.json()["choices"][0]["message"]["content"]
+            return json.loads(raw_text)
+        except Exception as exc:
+            last_err = exc
+            continue
+    raise RuntimeError(f"Groq vision extraction failed across available models: {last_err}")

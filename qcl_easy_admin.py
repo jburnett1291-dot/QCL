@@ -406,16 +406,21 @@ def _render_schedule_section(
             accept_multiple_files=True,
             key=f"{root_key}_bs_multi_shots",
         )
-        api_key = str(config("GEMINI_API_KEY") or _os.environ.get("GEMINI_API_KEY") or "").strip()
+        groq_key = str(config("GROQ_API_KEY") or _os.environ.get("GROQ_API_KEY") or "").strip()
+        gem_key = str(config("GEMINI_API_KEY") or _os.environ.get("GEMINI_API_KEY") or "").strip()
         if shots:
             st.info(f"{len(shots)} screenshot(s) attached → Game_IDs {bs_gid} to {bs_gid + len(shots) - 1}.")
-            if not api_key:
-                st.warning("Add `GEMINI_API_KEY` to Streamlit Secrets to auto-extract screenshots.")
+            if not groq_key and not gem_key:
+                st.warning("Add `GROQ_API_KEY` to Streamlit Secrets to auto-extract screenshots.")
             elif st.button(f"Extract & Verify All {len(shots)} Game(s)", type="primary", use_container_width=True, key=f"{root_key}_bs_ocr_run"):
+                from qcl_boxscore_parser import extract_boxscore_from_groq
                 batch_dfs, batch_errs = [], []
                 for offset, shot in enumerate(shots):
                     gid_now = bs_gid + offset
-                    parsed = extract_boxscore_from_image(shot.getvalue(), shot.type or "image/jpeg", api_key)
+                    if groq_key:
+                        parsed = extract_boxscore_from_groq(shot.getvalue(), shot.type or "image/jpeg", groq_key)
+                    else:
+                        parsed = extract_boxscore_from_image(shot.getvalue(), shot.type or "image/jpeg", gem_key)
                     gdf, gerrs = build_game_dataframe(
                         gid_now, parsed["team_a"], parsed["team_b"],
                         season=bs_sn, era=bs_era, game_edition=bs_ed,
