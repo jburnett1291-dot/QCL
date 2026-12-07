@@ -5165,7 +5165,7 @@ def name_match_key(name):
 
 
 
-@st.cache_data(ttl=60, show_spinner="Pulling the league sheet...")
+@st.cache_data(ttl=15, show_spinner=False)
 def load_data():
     try:
         from io import StringIO
@@ -5231,16 +5231,24 @@ def load_data():
                             + str(active["spreadsheet_id"])
                             + "/export?format=csv"
                         )
-                    response = _hub_requests.get(live_url, timeout=12)
+                    sep = "&" if "?" in live_url else "?"
+                    bust_url = f"{live_url}{sep}_cb={int(time.time() // 15)}"
+                    response = _hub_requests.get(
+                        bust_url,
+                        headers={"Cache-Control": "no-cache", "Pragma": "no-cache"},
+                        timeout=12,
+                    )
                     response.raise_for_status()
                     live = pd.read_csv(StringIO(response.text))
                 live.columns = live.columns.str.strip()
                 if {'Player/Team', 'Team Name', 'Season', 'Game_ID', 'Type'}.issubset(live.columns):
-                    if "Game Edition" not in live.columns and active_edition:
-                        live["Game Edition"] = active_edition
-                        health["Game Edition"] = (
-                            "Derived from active config; add the sheet column before season close"
-                        )
+                    if active_edition:
+                        if "Game Edition" not in live.columns:
+                            live["Game Edition"] = active_edition
+                        else:
+                            live["Game Edition"] = live["Game Edition"].fillna("").astype(str).str.strip().replace("", active_edition)
+                    if active_season_number is not None:
+                        live["Season"] = pd.to_numeric(live["Season"], errors="coerce").fillna(active_season_number).astype(int)
                     frames.append(live)
                     if not data_api_url:
                         health['Google Sheet'] = 'Available'
