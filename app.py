@@ -51,6 +51,7 @@ v3.1 CHANGELOG
 
 
 import os
+from pathlib import Path
 import re
 import html as _html
 import numpy as np
@@ -3731,7 +3732,10 @@ def _qcl_adv_game_metrics(row_a, row_b):
 
 
 def _qcl_game_flow_writeup(w_name, l_name, w_pts, l_pts, w_fg, l_fg, w_3p, l_3p, top_line, adv):
-    cache_path = Path(__file__).resolve().with_name("qcl_recap_cache.json")
+    try:
+        cache_path = Path(__file__).resolve().with_name("qcl_recap_cache.json")
+    except Exception:
+        cache_path = Path("/tmp/qcl_recap_cache.json")
     cache = {}
     try:
         if cache_path.exists():
