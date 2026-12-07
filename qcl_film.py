@@ -113,8 +113,13 @@ def _scan(upload, region, interval, max_samples, scan_table, progress):
 
 
 def render():
-    st.title("🎬 Film Room")
-    st.caption("Upload a video, choose the scoreboard area, and scan for text. This page opens without loading league stats.")
+    import qcl_hud
+    qcl_hud.render_hud_banner(
+        kicker="QCL // FILM TERMINAL",
+        title_html="Game Tape & OCR Scout",
+        subtitle="Upload match footage, lock scoreboard HUD coordinates, and extract verified box-score telemetry",
+        status="OCR ENGINE READY",
+    )
     upload = st.file_uploader("Choose a video", type=["mp4", "mov", "webm", "m4v"],
                               key="qcl_film_upload")
     if upload is None:

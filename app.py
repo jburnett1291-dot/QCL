@@ -72,6 +72,7 @@ from qcl_navigation import render_navigation
 # =============================================================================
 # QCL VISUAL CONNECTION V1
 import qcl_visuals as _qv
+import qcl_hud as _qhud
 from qcl_experience import chart as _qcl_chart
 from qcl_experience import install as _qcl_install_experience
 
@@ -8179,10 +8180,6 @@ elif view_mode == "🏢 Franchise Hub":
             st.markdown("<style>.stApp::before{content:'';position:fixed;inset:0;background:url('"
                         + _tlogo + "') center/contain no-repeat;opacity:0.06;pointer-events:none;z-index:0;}</style>",
                         unsafe_allow_html=True)
-        st.markdown(f"<div class='header-banner'>{team_logo_html(sel_team, px=34, mr=10)}{sel_team}</div>",
-                    unsafe_allow_html=True)
-
-
         t_data = t_df[t_df['Team Name'] == sel_team]
         p_data = p_df[p_df['Team Name'] == sel_team]
         t_hit = t_stats[t_stats['Team Name'] == sel_team]
@@ -8192,18 +8189,27 @@ elif view_mode == "🏢 Franchise Hub":
             st.warning(f"{sel_team} has player rows but no team-game totals in this scope.")
         else:
             t_row = t_hit.iloc[0]
+            wins = int(t_row['Wins'])
+            losses = int(t_row['GP'] - wins)
+            best_pts = int(t_data['PTS'].max()) if not t_data.empty else 0
+
+            _qhud.render_hud_banner(
+                kicker="QCL // FRANCHISE TERMINAL",
+                title_html=f"{team_logo_html(sel_team, px=30, mr=10)}{_html.escape(team_full(sel_team))}",
+                subtitle="Franchise ledger, active five-man rotation, and verified game logs",
+                status="ROSTER FEED SYNCED",
+            )
+            _qhud.render_kpi_strip([
+                ("FRANCHISE RECORD", f"{wins}–{losses}", f"{t_row['Win%']:.3f} Win% · {int(t_row['GP'])} GP"),
+                ("NET RATING / PACE", f"{t_row['NetRtg']:+.1f}", f"ORtg {t_row['ORtg']:.1f} · DRtg {t_row['DRtg']:.1f} · {t_row['Pace']:.1f} Pace"),
+                ("SCORING OUTPUT", f"{t_row['PPG']:.1f} PPG", f"High: {best_pts} PTS · Diff {fnum(t_row['Diff']):+.1f} · SOS {fnum(t_row['SOS']):.3f}"),
+            ])
+
             tab_dash, tab_rot, tab_binder, tab_box = st.tabs(
                 ["📋 Dashboard", "🔁 Rotation", "📇 Player Binder", "📓 Box Scores"])
 
 
             with tab_dash:
-                c1, c2, c3, c4 = st.columns(4)
-                wins = int(t_row['Wins'])
-                losses = int(t_row['GP'] - wins)
-                c1.markdown(f"<div class='metric-box'><div class='metric-title'>Record</div><div class='metric-value'>{wins} - {losses}</div><div class='metric-sub'>{t_row['Win%']:.3f}</div></div>", unsafe_allow_html=True)
-                c2.markdown(f"<div class='metric-box'><div class='metric-title'>Point Diff</div><div class='metric-value'>{fnum(t_row['Diff']):+.1f}</div></div>", unsafe_allow_html=True)
-                c3.markdown(f"<div class='metric-box'><div class='metric-title'>Net Rating</div><div class='metric-value'>{t_row['NetRtg']:+.1f}</div><div class='metric-sub'>ORtg {t_row['ORtg']:.1f} / DRtg {t_row['DRtg']:.1f}</div></div>", unsafe_allow_html=True)
-                c4.markdown(f"<div class='metric-box'><div class='metric-title'>Strength of Sched</div><div class='metric-value'>{fnum(t_row['SOS']):.3f}</div></div>", unsafe_allow_html=True)
 
 
                 sc1, sc2 = st.columns(2)
