@@ -5631,8 +5631,14 @@ def load_data():
                         sn = str(row.get("Season", "")).strip()
                         gid = str(int(row["Game_ID"])) if pd.notna(row.get("Game_ID")) else ""
                         for k in (f"{ed}|{sn}|{gid}", f"{ed}|{gid}", gid):
-                            if k in _ov_map and _ov_map[k] in ("Regular Season", "Tournament", "Playoffs"):
-                                return _ov_map[k]
+                            if k in _ov_map:
+                                val = _ov_map[k]
+                                if isinstance(val, list):
+                                    clean = [v for v in val if v in ("Regular Season", "Tournament", "Playoffs")]
+                                    if clean:
+                                        return ", ".join(clean)
+                                elif val in ("Regular Season", "Tournament", "Playoffs"):
+                                    return val
                         return row["Game_Type"]
                     df["Game_Type"] = df.apply(_apply_game_override, axis=1)
         except Exception:
@@ -6878,7 +6884,7 @@ player_clubs = build_clubs(full_df)
 
 
 if game_type != "All Games":
-    df_active = df_active[df_active['Game_Type'] == game_type]
+    df_active = df_active[df_active['Game_Type'].astype(str).apply(lambda s: game_type in [p.strip() for p in s.split(',')])]
     banner_text += f" • {game_type.upper()}"
 
 
