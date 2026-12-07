@@ -4093,11 +4093,7 @@ def _render_news():
                     "author": "QSPN Auto-Desk",
                     "date": now_iso[:10],
                     "series_id": f"SHEET-{glist[-1]['gid']}",
-                    "body": f"**{glist[-1]['era']} Box Score Wire** — Updated automatically from the live QCL Google Sheet.
-
-" + "
-
-".join(score_lines),
+                    "body": f"**{glist[-1]['era']} Box Score Wire** — Updated automatically from the live QCL Google Sheet.\n\n" + "\n\n".join(score_lines),
                     "_teams": (s_a, s_b),
                     "_h2h": [{"gkey": g["gid"], "w_pts": g["w_pts"], "l_pts": g["l_pts"]} for g in glist],
                     "_series": None,
