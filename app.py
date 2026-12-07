@@ -4009,7 +4009,102 @@ def _render_news():
         and (not p.get("expires_at") or str(p["expires_at"]) >= now_iso)
     ]
 
-    series_posts = [p for p in posts if p.get("series_id")]
+    # Auto-generate live QSPN box-score & multi-game series recaps directly from Google Sheets
+    auto_sheet_posts = []
+    if work_df is not None and not work_df.empty and "Type" in work_df.columns:
+        id_col = "Game_ID" if "Game_ID" in work_df.columns else ("GKey" if "GKey" in work_df.columns else None)
+        if id_col:
+            t_ledger = work_df[work_df["Type"].astype(str).str.lower() == "team"].copy()
+            p_ledger = work_df[work_df["Type"].astype(str).str.lower() == "player"].copy()
+            t_ledger["_gid_num"] = pd.to_numeric(t_ledger[id_col], errors="coerce")
+            t_ledger = t_ledger.sort_values(by=["_gid_num", id_col], ascending=True)
+
+            game_records = []
+            for gid, grp in t_ledger.groupby(id_col, sort=False):
+                if len(grp) < 2:
+                    continue
+                r1, r2 = grp.iloc[0], grp.iloc[1]
+                pts1 = int(round(float(r1.get("PTS", 0) or 0)))
+                pts2 = int(round(float(r2.get("PTS", 0) or 0)))
+                w_row, l_row = (r1, r2) if pts1 >= pts2 else (r2, r1)
+                w_name = str(w_row.get("Team Name") or w_row.get("Player/Team") or "").strip()
+                l_name = str(l_row.get("Team Name") or l_row.get("Player/Team") or "").strip()
+                w_pts = int(round(float(w_row.get("PTS", 0) or 0)))
+                l_pts = int(round(float(l_row.get("PTS", 0) or 0)))
+                p_sub = p_ledger[p_ledger[id_col] == gid].copy()
+                top_line = ""
+                if not p_sub.empty:
+                    p_sub = p_sub.sort_values(by=["PTS", "REB", "AST"], ascending=False)
+                    tp = p_sub.iloc[0]
+                    top_line = (
+                        f"{tp.get('Player/Team')} ({tp.get('Team Name')}): "
+                        f"{int(tp.get('PTS', 0) or 0)} PTS, {int(tp.get('REB', 0) or 0)} REB, {int(tp.get('AST', 0) or 0)} AST"
+                    )
+                game_records.append({
+                    "gid": str(gid),
+                    "gid_num": float(r1["_gid_num"]) if pd.notna(r1["_gid_num"]) else 0.0,
+                    "pair": tuple(sorted([_canonical_team(w_name), _canonical_team(l_name)])),
+                    "w_canon": _canonical_team(w_name),
+                    "w_name": w_name,
+                    "l_name": l_name,
+                    "w_pts": w_pts,
+                    "l_pts": l_pts,
+                    "w_fg": f"{int(w_row.get('FGM', 0) or 0)}/{int(w_row.get('FGA', 0) or 0)}",
+                    "w_3p": f"{int(w_row.get('3PM', 0) or 0)}/{int(w_row.get('3PA', 0) or 0)}",
+                    "top_line": top_line,
+                    "era": str(w_row.get("Era") or "QCL Live Ledger").strip(),
+                })
+
+            existing_titles_low = " || ".join(str(p.get("title", "")).lower() for p in posts)
+            grouped_pairs = {}
+            for gr in game_records:
+                grouped_pairs.setdefault(gr["pair"], []).append(gr)
+
+            for pair_key, glist in sorted(grouped_pairs.items(), key=lambda kv: max(x["gid_num"] for x in kv[1]), reverse=True):
+                glist.sort(key=lambda x: x["gid_num"])
+                t1_name = glist[-1]["w_name"]
+                t2_name = glist[-1]["l_name"]
+                if t1_name.lower() in existing_titles_low and t2_name.lower() in existing_titles_low:
+                    continue
+                t1_canon = _canonical_team(t1_name)
+                w1 = sum(1 for g in glist if g["w_canon"] == t1_canon)
+                w2 = len(glist) - w1
+                if len(glist) > 1:
+                    if w1 > w2:
+                        headline = f"{t1_name} takes series {w1}–{w2} over {t2_name}"
+                    elif w2 > w1:
+                        headline = f"{t2_name} takes series {w2}–{w1} over {t1_name}"
+                    else:
+                        headline = f"{t1_name} and {t2_name} split {w1}–{w2} in two-game slate"
+                else:
+                    g0 = glist[0]
+                    headline = f"{g0['w_name']} defeats {g0['l_name']} ({g0['w_pts']}–{g0['l_pts']})"
+
+                score_lines = [
+                    f"• **Game #{g['gid']}:** **{g['w_name']} {g['w_pts']}**, {g['l_name']} {g['l_pts']} (FG {g['w_fg']} · 3PT {g['w_3p']})"
+                    + (f" — *{g['top_line']}*" if g["top_line"] else "")
+                    for g in glist
+                ]
+                s_a = _team_snapshot(t1_name)
+                s_b = _team_snapshot(t2_name)
+                auto_sheet_posts.append({
+                    "title": headline,
+                    "tag": "LIVE SHEET WIRE",
+                    "author": "QSPN Auto-Desk",
+                    "date": now_iso[:10],
+                    "series_id": f"SHEET-{glist[-1]['gid']}",
+                    "body": f"**{glist[-1]['era']} Box Score Wire** — Updated automatically from the live QCL Google Sheet.
+
+" + "
+
+".join(score_lines),
+                    "_teams": (s_a, s_b),
+                    "_h2h": [{"gkey": g["gid"], "w_pts": g["w_pts"], "l_pts": g["l_pts"]} for g in glist],
+                    "_series": None,
+                    "_is_upset": False,
+                })
+
+    series_posts = auto_sheet_posts + [p for p in posts if p.get("series_id")]
     editorial_posts = [p for p in posts if not p.get("series_id")]
     editorial_posts.sort(key=lambda p: str(p.get("date", "")), reverse=True)
     editorial_posts = [p for p in editorial_posts if p.get("pinned")] + [

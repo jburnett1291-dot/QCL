@@ -373,10 +373,74 @@ def _render_schedule_section(
 
     mode = st.radio(
         "Schedule action",
-        ["📄 Import .txt Slate + Auto-Match", "➕ Add game", "✏️ Edit / Postpone / Cancel", "🏳️ Forced Forfeit (Any Game ID)", "🔗 Match Sheet results"],
+        ["📄 Import .txt Slate + Auto-Match", "📸 Upload Game Screenshots", "➕ Add game", "✏️ Edit / Postpone / Cancel", "🏳️ Forced Forfeit (Any Game ID)", "🔗 Match Sheet results"],
         horizontal=True,
         key=f"{root_key}_sched_mode",
     )
+
+    if mode == "📸 Upload Game Screenshots":
+        import os as _os
+        import pandas as _pd
+        from qcl_boxscore_parser import build_game_dataframe, extract_boxscore_from_image, STAT_KEYS
+
+        existing_ids = (
+            _pd.to_numeric(frame["Game_ID"], errors="coerce").dropna()
+            if (frame is not None and not frame.empty and "Game_ID" in frame.columns)
+            else _pd.Series([114])
+        )
+        next_start_id = int(existing_ids.max()) + 1 if not existing_ids.empty else 115
+
+        st.markdown("#### 📸 Multi-Screenshot Game Importer (Supports Multi-Game Series)")
+        st.caption("Attach 1, 2, or more GAME STATS screenshots even if the schedule only lists 1 matchup.")
+        c1, c2, c3, c4 = st.columns(4)
+        bs_gid = int(c1.number_input("Starting Game_ID", min_value=1, value=next_start_id, step=1, key=f"{root_key}_bs_gid"))
+        bs_sn = int(c2.number_input("Season", min_value=1, value=default_season, step=1, key=f"{root_key}_bs_sn"))
+        bs_era = c3.text_input("Era", value=str(active.get("era") or "Qwiks Christmas Classic"), key=f"{root_key}_bs_era").strip()
+        bs_ed = c4.text_input("Game Edition", value=default_edition, key=f"{root_key}_bs_ed").strip()
+
+        shots = st.file_uploader(
+            "Attach 1 or more NBA 2K GAME STATS screenshots",
+            type=["png", "jpg", "jpeg", "webp"],
+            accept_multiple_files=True,
+            key=f"{root_key}_bs_multi_shots",
+        )
+        api_key = str(config("GEMINI_API_KEY") or _os.environ.get("GEMINI_API_KEY") or "").strip()
+        if shots:
+            st.info(f"{len(shots)} screenshot(s) attached → Game_IDs {bs_gid} to {bs_gid + len(shots) - 1}.")
+            if not api_key:
+                st.warning("Add `GEMINI_API_KEY` to Streamlit Secrets to auto-extract screenshots.")
+            elif st.button(f"Extract & Verify All {len(shots)} Game(s)", type="primary", use_container_width=True, key=f"{root_key}_bs_ocr_run"):
+                batch_dfs, batch_errs = [], []
+                for offset, shot in enumerate(shots):
+                    gid_now = bs_gid + offset
+                    parsed = extract_boxscore_from_image(shot.getvalue(), shot.type or "image/jpeg", api_key)
+                    gdf, gerrs = build_game_dataframe(
+                        gid_now, parsed["team_a"], parsed["team_b"],
+                        season=bs_sn, era=bs_era, game_edition=bs_ed,
+                    )
+                    batch_dfs.append(gdf)
+                    batch_errs.extend([f"Game {gid_now} ({shot.name}): {e}" for e in gerrs])
+                st.session_state[f"{root_key}_bs_batch_df"] = _pd.concat(batch_dfs, ignore_index=True)
+                st.session_state[f"{root_key}_bs_batch_errs"] = batch_errs
+
+        if f"{root_key}_bs_batch_df" in st.session_state:
+            bdf = st.session_state[f"{root_key}_bs_batch_df"]
+            berrs = st.session_state.get(f"{root_key}_bs_batch_errs", [])
+            if berrs:
+                for e in berrs:
+                    st.error(e)
+            else:
+                st.success(f"100% Math Verified across {bdf['Game_ID'].nunique()} game(s) ({len(bdf)} rows)!")
+            st.dataframe(bdf, use_container_width=True, hide_index=True)
+            st.download_button(
+                f"⬇️ Download All {bdf['Game_ID'].nunique()} Game(s) (29-Col CSV)",
+                data=bdf.to_csv(index=False).encode("utf-8"),
+                file_name=f"qcl_games_{bdf['Game_ID'].min()}_to_{bdf['Game_ID'].max()}.csv",
+                mime="text/csv",
+                use_container_width=True,
+                key=f"{root_key}_bs_batch_dl",
+            )
+        return
 
     if mode == "📄 Import .txt Slate + Auto-Match":
         from qcl_txt_parser import parse_schedule_txt, canon_key
@@ -399,26 +463,33 @@ def _render_schedule_section(
             built = []
             for idx, (ta, tb) in enumerate(pairs, start=1):
                 ka, kb = canon_key(ta), canon_key(tb)
-                hit = next(
-                    (
-                        sg for sg in sheet_games
-                        if str(sg.get("sheet_game_id") or sg.get("game_id") or "") not in used_sheet_ids
-                        and {canon_key(sg.get("team_a", "")), canon_key(sg.get("team_b", ""))} == {ka, kb}
-                    ),
-                    None,
-                )
-                if hit:
-                    sid = str(hit.get("sheet_game_id") or hit.get("game_id") or "")
-                    used_sheet_ids.add(sid)
-                    flip = canon_key(hit.get("team_a", "")) != ka
-                    sa = hit.get("score_b") if flip else hit.get("score_a")
-                    sb = hit.get("score_a") if flip else hit.get("score_b")
+                hits = [
+                    sg for sg in sheet_games
+                    if str(sg.get("sheet_game_id") or sg.get("game_id") or "") not in used_sheet_ids
+                    and {canon_key(sg.get("team_a", "")), canon_key(sg.get("team_b", ""))} == {ka, kb}
+                ]
+                if hits:
+                    series_list = []
+                    for h in hits:
+                        sid = str(h.get("sheet_game_id") or h.get("game_id") or "")
+                        used_sheet_ids.add(sid)
+                        flip = canon_key(h.get("team_a", "")) != ka
+                        sa = h.get("score_b") if flip else h.get("score_a")
+                        sb = h.get("score_a") if flip else h.get("score_b")
+                        series_list.append({"sheet_game_id": sid, "score_a": sa, "score_b": sb})
+                    latest = series_list[-1]
+                    wins_a = sum(1 for g in series_list if int(g["score_a"] or 0) > int(g["score_b"] or 0))
+                    wins_b = sum(1 for g in series_list if int(g["score_b"] or 0) > int(g["score_a"] or 0))
                     built.append({
                         "qcl_game_id": f"S{txt_sn}-{_slug(txt_wk)}-{idx:02d}",
                         "edition": txt_ed, "season": txt_sn, "week": txt_wk,
                         "team_a": ta, "team_b": tb, "scheduled_at_et": now_iso,
-                        "status": "final", "sheet_game_id": sid,
-                        "score_a": sa, "score_b": sb,
+                        "status": "final",
+                        "sheet_game_id": latest["sheet_game_id"],
+                        "sheet_game_ids": [g["sheet_game_id"] for g in series_list],
+                        "series_games": series_list,
+                        "series_record": f"{wins_a}-{wins_b}" if len(series_list) > 1 else "",
+                        "score_a": latest["score_a"], "score_b": latest["score_b"],
                     })
                 else:
                     built.append({
