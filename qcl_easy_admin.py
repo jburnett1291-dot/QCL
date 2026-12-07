@@ -48,6 +48,8 @@ AWARDS = [
 ]
 
 FIVE_ACTIONS = [
+    ("bracket", "🏆 Bracket & Finals", "1-click advance teams or crown Champion"),
+    ("tag_games", "🎯 Tag Games", "Toggle games between Tournament & Reg Season"),
     ("schedule", "📅 Schedule", "Add, edit, or match games"),
     ("cards", "🎨 Player Pictures", "Generate or attach card art"),
     ("news", "📰 News", "Post or pin league updates"),
@@ -1536,6 +1538,188 @@ def _render_backups_section(
         )
 
 
+
+def _render_bracket_section(st, user, config, http, token, repo, branch, snapshot, root_key):
+    st.subheader("🏆 Bracket & Finals — 1-Click Control")
+    st.caption("Tap a big button to advance a team or crown the QCL Champion. No JSON or code needed.")
+
+    t_path = Path(__file__).resolve().with_name("qcl_tournament.json")
+    t_data = _read_json_file(
+        http, token, repo, snapshot, "qcl_tournament.json",
+        json.loads(t_path.read_text(encoding="utf-8")) if t_path.exists() else {"teams": [], "series": []}
+    )
+    teams_by_id = {t["id"]: t for t in (t_data.get("teams") or []) if isinstance(t, dict) and "id" in t}
+    series_list = t_data.get("series") or []
+    series_by_id = {s["id"]: s for s in series_list if isinstance(s, dict) and "id" in s}
+
+    def _resolve_slot(slot):
+        if "team_id" in slot:
+            return slot["team_id"]
+        src_s = series_by_id.get(slot.get("winner_of"))
+        if src_s and src_s.get("status") == "completed":
+            return src_s.get("winner_id")
+        return None
+
+    def _tname(tid):
+        if not tid or tid not in teams_by_id:
+            return "TBD"
+        tm = teams_by_id[tid]
+        sd = tm.get("seed")
+        return f"#{sd} {tm['name']}" if sd is not None else str(tm["name"])
+
+    round_order = [
+        ("final", "🔥 Championship Finals"),
+        ("semifinal", "Semifinals"),
+        ("quarterfinal", "Quarterfinals"),
+        ("opening", "Opening Round"),
+    ]
+
+    for r_key, r_label in round_order:
+        r_items = [s for s in series_list if s.get("round") == r_key]
+        if not r_items:
+            continue
+        st.markdown(f"### {r_label}")
+        for s in r_items:
+            p_ids = [_resolve_slot(sl) for sl in (s.get("slots") or [])]
+            if len(p_ids) < 2 or None in p_ids:
+                continue
+            t_a, t_b = _tname(p_ids[0]), _tname(p_ids[1])
+            bo = int(s.get("best_of", t_data.get("best_of", 3)))
+            target = bo // 2 + 1
+            win_id = s.get("winner_id")
+            status_txt = f"✅ Winner: **{_tname(win_id)}**" if s.get("status") == "completed" and win_id else "⏳ **In Progress / No Winner Yet**"
+
+            with st.container(border=True):
+                st.markdown(f"**{s['id']} · {t_a} vs. {t_b}** — {status_txt}")
+                b1, b2, b3 = st.columns([2, 2, 1.3])
+                verb = "🏆 Crown" if r_key == "final" else "✅ Advance"
+                if b1.button(f"{verb} {t_a}", key=f"{root_key}_br_a_{s['id']}", type="primary" if r_key == "final" else "secondary", use_container_width=True):
+                    s["status"] = "completed"
+                    s["winner_id"] = p_ids[0]
+                    s["wins"] = [target, 0]
+                    t_path.write_text(json.dumps(t_data, indent=2) + "\n", encoding="utf-8")
+                    _publish(
+                        st, user, config, http, token, repo, branch, snapshot,
+                        {"qcl_tournament.json": _json_bytes(t_data)},
+                        f"Bracket update: {t_a} wins {s['id']}",
+                        root_key,
+                        f"Saved! {t_a} marked winner of {s['id']}.",
+                    )
+                if b2.button(f"{verb} {t_b}", key=f"{root_key}_br_b_{s['id']}", type="primary" if r_key == "final" else "secondary", use_container_width=True):
+                    s["status"] = "completed"
+                    s["winner_id"] = p_ids[1]
+                    s["wins"] = [0, target]
+                    t_path.write_text(json.dumps(t_data, indent=2) + "\n", encoding="utf-8")
+                    _publish(
+                        st, user, config, http, token, repo, branch, snapshot,
+                        {"qcl_tournament.json": _json_bytes(t_data)},
+                        f"Bracket update: {t_b} wins {s['id']}",
+                        root_key,
+                        f"Saved! {t_b} marked winner of {s['id']}.",
+                    )
+                if b3.button("⏳ Clear Winner", key=f"{root_key}_br_p_{s['id']}", use_container_width=True):
+                    s["status"] = "pending"
+                    s["winner_id"] = None
+                    s["wins"] = None
+                    t_path.write_text(json.dumps(t_data, indent=2) + "\n", encoding="utf-8")
+                    _publish(
+                        st, user, config, http, token, repo, branch, snapshot,
+                        {"qcl_tournament.json": _json_bytes(t_data)},
+                        f"Bracket update: {s['id']} set to pending",
+                        root_key,
+                        f"Saved! {s['id']} reset to pending (no winner).",
+                    )
+
+
+def _render_tag_games_section(st, user, config, http, token, repo, branch, snapshot, frame, root_key):
+    st.subheader("🎯 Tag Games — Tournament vs. Regular Season")
+    st.caption(
+        "Every game still counts toward player & team stats. Tap a button below to choose whether a game "
+        "counts as **Tournament** or **Regular Season**."
+    )
+
+    ov_path = Path(__file__).resolve().with_name("game_overrides.json")
+    ov_doc = _read_json_file(
+        http, token, repo, snapshot, "game_overrides.json",
+        json.loads(ov_path.read_text(encoding="utf-8")) if ov_path.exists() else {"overrides": {}}
+    )
+    overrides = ov_doc.get("overrides") if isinstance(ov_doc, dict) else {}
+    if not isinstance(overrides, dict):
+        overrides = {}
+
+    if frame.empty or "Type" not in frame.columns:
+        st.info("No sheet games loaded yet. Click **Refresh Data** in the sidebar first.")
+        return
+
+    t_rows = frame[frame["Type"].astype(str).str.strip().str.lower() == "team"].copy()
+    if "Game Edition" in t_rows.columns and t_rows["Game Edition"].astype(str).str.upper().str.contains("2K27", na=False).any():
+        t_rows = t_rows[t_rows["Game Edition"].astype(str).str.upper().str.contains("2K27", na=False)]
+
+    if t_rows.empty:
+        st.info("No 2K27 games found in the sheet yet.")
+        return
+
+    games = []
+    for (ed, sn, gid), grp in t_rows.groupby(["Game Edition", "Season", "Game_ID"], sort=False):
+        if len(grp) < 2:
+            continue
+        r1, r2 = grp.iloc[0], grp.iloc[1]
+        gid_int = int(gid)
+        ov_key = f"{ed}|{sn}|{gid_int}"
+        cur_type = overrides.get(ov_key) or str(r1.get("Game_Type", "Regular Season"))
+        games.append({
+            "ov_key": ov_key,
+            "gid": gid_int,
+            "label": f"Game #{gid_int}: {r1['Team Name']} ({int(r1.get('PTS', 0))}) vs. {r2['Team Name']} ({int(r2.get('PTS', 0))})",
+            "cur_type": cur_type,
+            "is_overridden": ov_key in overrides,
+        })
+
+    games.sort(key=lambda x: x["gid"], reverse=True)
+    for g in games:
+        is_tourn = g["cur_type"] in ("Tournament", "Playoffs")
+        badge = "🏆 **TOURNAMENT**" if is_tourn else "📅 **REGULAR SEASON**"
+        with st.container(border=True):
+            c1, c2, c3, c4 = st.columns([3.2, 1.4, 1.4, 1.1])
+            c1.markdown(f"**{g['label']}**  \nCurrently: {badge}")
+            if c2.button("🏆 Tournament", key=f"{root_key}_tg_t_{g['ov_key']}", type="primary" if is_tourn else "secondary", use_container_width=True):
+                overrides[g["ov_key"]] = "Tournament"
+                new_doc = {"overrides": overrides}
+                ov_path.write_text(json.dumps(new_doc, indent=2) + "\n", encoding="utf-8")
+                st.cache_data.clear()
+                _publish(
+                    st, user, config, http, token, repo, branch, snapshot,
+                    {"game_overrides.json": _json_bytes(new_doc)},
+                    f"Tag Game #{g['gid']} as Tournament",
+                    root_key,
+                    f"Saved! Game #{g['gid']} is now tagged as Tournament.",
+                )
+            if c3.button("📅 Reg Season", key=f"{root_key}_tg_r_{g['ov_key']}", type="primary" if not is_tourn else "secondary", use_container_width=True):
+                overrides[g["ov_key"]] = "Regular Season"
+                new_doc = {"overrides": overrides}
+                ov_path.write_text(json.dumps(new_doc, indent=2) + "\n", encoding="utf-8")
+                st.cache_data.clear()
+                _publish(
+                    st, user, config, http, token, repo, branch, snapshot,
+                    {"game_overrides.json": _json_bytes(new_doc)},
+                    f"Tag Game #{g['gid']} as Regular Season",
+                    root_key,
+                    f"Saved! Game #{g['gid']} is now tagged as Regular Season.",
+                )
+            if c4.button("↩️ Auto", key=f"{root_key}_tg_x_{g['ov_key']}", use_container_width=True, disabled=not g["is_overridden"]):
+                overrides.pop(g["ov_key"], None)
+                new_doc = {"overrides": overrides}
+                ov_path.write_text(json.dumps(new_doc, indent=2) + "\n", encoding="utf-8")
+                st.cache_data.clear()
+                _publish(
+                    st, user, config, http, token, repo, branch, snapshot,
+                    {"game_overrides.json": _json_bytes(new_doc)},
+                    f"Reset Game #{g['gid']} classification",
+                    root_key,
+                    f"Reset Game #{g['gid']} to default.",
+                )
+
+
 # ---------------------------------------------------------------------------
 # LANDING ENTRYPOINT
 # ---------------------------------------------------------------------------
@@ -1565,10 +1749,22 @@ def render_admin_console(st, user, config, http, stats_loader=None):
     active_section_key = f"{root_key}_section"
     current_section = st.session_state.get(active_section_key, "home")
 
-    # 5 large action tiles on the landing page
-    cols = st.columns(5)
-    for idx, (sec_id, title, subtitle) in enumerate(FIVE_ACTIONS):
-        with cols[idx]:
+    # All 7 large action buttons active in two clean rows (4 + 3)
+    row1 = st.columns(4)
+    for idx, (sec_id, title, subtitle) in enumerate(FIVE_ACTIONS[:4]):
+        with row1[idx]:
+            if st.button(
+                title,
+                key=f"{root_key}_tile_{sec_id}",
+                type="primary" if current_section == sec_id else "secondary",
+                help=subtitle,
+                use_container_width=True,
+            ):
+                st.session_state[active_section_key] = sec_id
+                _rerun(st)
+    row2 = st.columns(3)
+    for idx, (sec_id, title, subtitle) in enumerate(FIVE_ACTIONS[4:]):
+        with row2[idx]:
             if st.button(
                 title,
                 key=f"{root_key}_tile_{sec_id}",
@@ -1612,7 +1808,11 @@ def render_admin_console(st, user, config, http, stats_loader=None):
         season_cfg = _read_json_file(http, token, repo, snapshot, "qcl_season_config.json", {})
 
         if current_section == "home":
-            st.info("Choose one of the five actions above to manage your schedule, player pictures, news, seasons, or backups.")
+            st.info("Tap any big button above — **Bracket & Finals**, **Tag Games**, **Schedule**, **Player Pictures**, **News**, **Seasons**, or **Backups**.")
+        elif current_section == "bracket":
+            _render_bracket_section(st, user, config, http, token, repo, branch, snapshot, root_key)
+        elif current_section == "tag_games":
+            _render_tag_games_section(st, user, config, http, token, repo, branch, snapshot, frame, root_key)
         elif current_section == "schedule":
             _render_schedule_section(st, user, config, http, token, repo, branch, snapshot, frame, season_cfg, root_key)
         elif current_section == "cards":
