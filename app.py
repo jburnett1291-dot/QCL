@@ -4604,8 +4604,9 @@ def _render_news():
             with desk_right:
                 st.markdown("#### 📈 QsPaper Stat & PIE Race")
                 if (p_stats_df is None or p_stats_df.empty) and "load_data" in globals():
-                    _r_src = load_data()
-                    if _r_src is not None and not _r_src.empty and "Type" in _r_src.columns:
+                    _r_loaded = load_data()
+                    _r_src = _r_loaded[0] if isinstance(_r_loaded, tuple) else (_r_loaded.get("df") if isinstance(_r_loaded, dict) else _r_loaded)
+                    if _r_src is not None and hasattr(_r_src, "empty") and not _r_src.empty and "Type" in _r_src.columns:
                         _rp = _r_src[_r_src["Type"].astype(str).str.lower() == "player"].copy()
                         if "Game_Edition" in _rp.columns and _rp["Game_Edition"].astype(str).str.upper().str.contains("2K27", na=False).any():
                             _rp = _rp[_rp["Game_Edition"].astype(str).str.upper().str.contains("2K27", na=False)]
@@ -4689,8 +4690,9 @@ def _render_news():
                     )
 
     # 7. Live Sheet Box Score Center (2K27 Quarters Q1-Q4, Team Totals & Player Box Scores)
-    _wire_src = load_data() if "load_data" in globals() else work_df
-    if _wire_src is None or _wire_src.empty:
+    _wire_loaded = load_data() if "load_data" in globals() else work_df
+    _wire_src = _wire_loaded[0] if isinstance(_wire_loaded, tuple) else (_wire_loaded.get("df") if isinstance(_wire_loaded, dict) else _wire_loaded)
+    if _wire_src is None or not hasattr(_wire_src, "empty") or _wire_src.empty:
         _wire_src = work_df
     if _wire_src is not None and not _wire_src.empty:
         _wire_df = _wire_src.copy()
