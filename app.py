@@ -3742,7 +3742,7 @@ def _render_news():
         try:
             loaded = load_data()
             if isinstance(loaded, dict):
-                df_source = loaded.get("df")
+                df_source = next((v for v in loaded.values() if isinstance(v, pd.DataFrame) and not v.empty), None)
             elif isinstance(loaded, tuple):
                 df_source = loaded[0]
             else:
@@ -4605,7 +4605,7 @@ def _render_news():
                 st.markdown("#### 📈 QsPaper Stat & PIE Race")
                 if (p_stats_df is None or p_stats_df.empty) and "load_data" in globals():
                     _r_loaded = load_data()
-                    _r_src = _r_loaded[0] if isinstance(_r_loaded, tuple) else (_r_loaded.get("df") if isinstance(_r_loaded, dict) else _r_loaded)
+                    _r_src = next((v for v in _r_loaded.values() if isinstance(v, pd.DataFrame) and not v.empty), None) if isinstance(_r_loaded, dict) else (_r_loaded[0] if isinstance(_r_loaded, tuple) else _r_loaded)
                     if _r_src is not None and hasattr(_r_src, "empty") and not _r_src.empty and "Type" in _r_src.columns:
                         _rp = _r_src[_r_src["Type"].astype(str).str.lower() == "player"].copy()
                         if "Game_Edition" in _rp.columns and _rp["Game_Edition"].astype(str).str.upper().str.contains("2K27", na=False).any():
@@ -4691,7 +4691,7 @@ def _render_news():
 
     # 7. Live Sheet Box Score Center (2K27 Quarters Q1-Q4, Team Totals & Player Box Scores)
     _wire_loaded = load_data() if "load_data" in globals() else work_df
-    _wire_src = _wire_loaded[0] if isinstance(_wire_loaded, tuple) else (_wire_loaded.get("df") if isinstance(_wire_loaded, dict) else _wire_loaded)
+    _wire_src = next((v for v in _wire_loaded.values() if isinstance(v, pd.DataFrame) and not v.empty), None) if isinstance(_wire_loaded, dict) else (_wire_loaded[0] if isinstance(_wire_loaded, tuple) else _wire_loaded)
     if _wire_src is None or not hasattr(_wire_src, "empty") or _wire_src.empty:
         _wire_src = work_df
     if _wire_src is not None and not _wire_src.empty:
