@@ -4608,8 +4608,8 @@ def _render_news():
                     _r_src = next((v for v in _r_loaded.values() if isinstance(v, pd.DataFrame) and not v.empty), None) if isinstance(_r_loaded, dict) else (_r_loaded[0] if isinstance(_r_loaded, tuple) else _r_loaded)
                     if _r_src is not None and hasattr(_r_src, "empty") and not _r_src.empty and "Type" in _r_src.columns:
                         _rp = _r_src[_r_src["Type"].astype(str).str.lower() == "player"].copy()
-                        if "Game_Edition" in _rp.columns and _rp["Game_Edition"].astype(str).str.upper().str.contains("2K27", na=False).any():
-                            _rp = _rp[_rp["Game_Edition"].astype(str).str.upper().str.contains("2K27", na=False)]
+                        if "Game Edition" in _rp.columns and _rp["Game Edition"].astype(str).str.upper().str.contains("2K27", na=False).any():
+                            _rp = _rp[_rp["Game Edition"].astype(str).str.upper().str.contains("2K27", na=False)]
                         if not _rp.empty:
                             p_stats_df = _rp.groupby("Player/Team", as_index=False).agg({
                                 k: "mean" for k in ["PTS", "REB", "AST", "STL", "BLK", "PIE_Raw"] if k in _rp.columns
@@ -4698,8 +4698,8 @@ def _render_news():
         _wire_df = _wire_src.copy()
         if "GKey" not in _wire_df.columns and "Game_ID" in _wire_df.columns:
             _wire_df["GKey"] = _wire_df["Game_ID"].astype(str).str.strip()
-        if "Game_Edition" in _wire_df.columns:
-            _2k27_mask = _wire_df["Game_Edition"].astype(str).str.upper().str.contains("2K27", na=False)
+        if "Game Edition" in _wire_df.columns:
+            _2k27_mask = _wire_df["Game Edition"].astype(str).str.upper().str.contains("2K27", na=False)
             if _2k27_mask.any():
                 _wire_df = _wire_df[_2k27_mask].copy()
         st.markdown("---")
