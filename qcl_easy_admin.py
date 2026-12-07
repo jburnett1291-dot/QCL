@@ -373,10 +373,74 @@ def _render_schedule_section(
 
     mode = st.radio(
         "Schedule action",
-        ["➕ Add game", "✏️ Edit / Postpone / Cancel", "🏳️ Forced Forfeit (Any Game ID)", "🔗 Match Sheet results"],
+        ["📄 Import .txt Slate + Auto-Match", "➕ Add game", "✏️ Edit / Postpone / Cancel", "🏳️ Forced Forfeit (Any Game ID)", "🔗 Match Sheet results"],
         horizontal=True,
         key=f"{root_key}_sched_mode",
     )
+
+    if mode == "📄 Import .txt Slate + Auto-Match":
+        from qcl_txt_parser import parse_schedule_txt, canon_key
+        st.markdown("#### ① Drop your `.txt` schedule or bracket & auto-sync Google Sheet scores")
+        c1, c2, c3 = st.columns(3)
+        txt_ed = c1.text_input("Game Edition", value=default_edition, key=f"{root_key}_txt_ed").strip()
+        txt_sn = int(c2.number_input("Season #", min_value=1, value=default_season, step=1, key=f"{root_key}_txt_sn"))
+        txt_wk = c3.text_input("Stage / Round Label", value="Group Slate", key=f"{root_key}_txt_wk").strip()
+
+        up_txt = st.file_uploader("Upload schedule/bracket .txt", type=["txt"], key=f"{root_key}_txt_file")
+        raw_txt = up_txt.getvalue().decode("utf-8", errors="replace") if up_txt else ""
+        txt_body = st.text_area("Or paste .txt matchups directly", value=raw_txt, height=180, key=f"{root_key}_txt_area")
+
+        if txt_body.strip():
+            pairs = parse_schedule_txt(txt_body)
+            sheet_games = _extract_sheet_games(frame)
+            used_sheet_ids = {str(g.get("sheet_game_id")) for g in games if g.get("sheet_game_id")}
+            now_iso = _now_est().isoformat()
+            built = []
+            for idx, (ta, tb) in enumerate(pairs, start=1):
+                ka, kb = canon_key(ta), canon_key(tb)
+                hit = next(
+                    (
+                        sg for sg in sheet_games
+                        if str(sg.get("game_id")) not in used_sheet_ids
+                        and {canon_key(sg.get("team_a", "")), canon_key(sg.get("team_b", ""))} == {ka, kb}
+                    ),
+                    None,
+                )
+                if hit:
+                    used_sheet_ids.add(str(hit["game_id"]))
+                    flip = canon_key(hit["team_a"]) != ka
+                    sa = hit["score_b"] if flip else hit["score_a"]
+                    sb = hit["score_a"] if flip else hit["score_b"]
+                    built.append({
+                        "qcl_game_id": f"S{txt_sn}-{_slug(txt_wk)}-{idx:02d}",
+                        "edition": txt_ed, "season": txt_sn, "week": txt_wk,
+                        "team_a": ta, "team_b": tb, "scheduled_at_et": now_iso,
+                        "status": "final", "sheet_game_id": str(hit["game_id"]),
+                        "score_a": sa, "score_b": sb,
+                    })
+                else:
+                    built.append({
+                        "qcl_game_id": f"S{txt_sn}-{_slug(txt_wk)}-{idx:02d}",
+                        "edition": txt_ed, "season": txt_sn, "week": txt_wk,
+                        "team_a": ta, "team_b": tb, "scheduled_at_et": now_iso,
+                        "status": "scheduled",
+                    })
+            finals_cnt = sum(1 for g in built if g["status"] == "final")
+            st.success(f"Parsed {len(built)} unique matchups ({finals_cnt} already matched to Google Sheet scores, {len(built) - finals_cnt} pending).")
+            st.dataframe(built, use_container_width=True, hide_index=True)
+
+            replace_slate = st.checkbox("Replace existing games in this Stage/Round label", value=True, key=f"{root_key}_txt_rep")
+            if st.button("Save Slate & Auto-Matched Scores", type="primary", use_container_width=True, key=f"{root_key}_txt_save"):
+                base_games = [g for g in games if not (replace_slate and g.get("week") == txt_wk and int(g.get("season") or 0) == txt_sn)]
+                updated_schedule = dict(schedule, games=base_games + built)
+                _publish(
+                    st, user, config, http, token, repo, branch, snapshot,
+                    [{"path": "qcl_schedule.json", "action": "write", "content": _json_bytes(updated_schedule)}],
+                    f"Import .txt slate [{txt_wk}] ({len(built)} games, {finals_cnt} scored)",
+                    root_key,
+                    f"Saved {len(built)} matchups for {txt_wk} ({finals_cnt} auto-scored from Google Sheets).",
+                )
+        return
 
     if mode == "➕ Add game":
         st.markdown("#### ① Pick season and teams")
@@ -1120,7 +1184,12 @@ def _render_news_section(
         exp_date = st.date_input("Expires after (EST)", value=default_exp, key=f"{root_key}_nw_exp_dt_{edit_index}")
         expires_iso = dt.datetime.combine(exp_date, dt.time(23, 59), tzinfo=EST_TZ).isoformat()
 
-    with st.expander("Optional: image URL or team/player tag"):
+    qs_upload = st.file_uploader(
+        "📰 Attach QsLetter Visual (PNG / JPG / WebP — auto-hosted to GitHub)",
+        type=["png", "jpg", "jpeg", "webp"],
+        key=f"{root_key}_nw_qs_file_{edit_index}",
+    )
+    with st.expander("Optional: manual image URL or team/player tag"):
         image_url = st.text_input("HTTPS image URL (optional)", value=str(existing.get("image_url") or ""), key=f"{root_key}_nw_img_{edit_index}").strip()
         tag_team = st.text_input("Linked team (optional)", value=str(existing.get("team") or ""), key=f"{root_key}_nw_tm_{edit_index}").strip()
         tag_player = st.text_input("Linked player (optional)", value=str(existing.get("player") or ""), key=f"{root_key}_nw_pl_{edit_index}").strip()
@@ -1157,11 +1226,19 @@ def _render_news_section(
         use_container_width=True,
         key=f"{root_key}_nw_save_{edit_index}",
     ):
+        files_to_commit = []
+        if qs_upload is not None:
+            ext = qs_upload.name.rsplit(".", 1)[-1].lower()
+            asset_path = f"assets/qsletter/{post_id}.{ext}"
+            files_to_commit.append({"path": asset_path, "action": "write", "content": qs_upload.getvalue()})
+            updated_post["image_url"] = f"https://raw.githubusercontent.com/{repo}/{branch}/{asset_path}"
+
         next_posts = list(posts)
         if edit_index >= 0:
             next_posts[edit_index] = updated_post
         else:
             next_posts.insert(0, updated_post)
+        files_to_commit.append({"path": "qcl_news.json", "action": "write", "content": _json_bytes({"posts": next_posts})})
         _publish(
             st,
             user,
@@ -1171,8 +1248,8 @@ def _render_news_section(
             repo,
             branch,
             snapshot,
-            [{"path": "qcl_news.json", "action": "write", "content": _json_bytes({"posts": next_posts})}],
-            f"Publish league news: {headline[:60]}",
+            files_to_commit,
+            f"Publish league news + QsLetter: {headline[:55]}",
             root_key,
             f"Saved “{headline}” ({status}).",
         )
