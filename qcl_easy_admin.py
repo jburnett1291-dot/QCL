@@ -388,9 +388,10 @@ def _render_schedule_section(
 
         up_txt = st.file_uploader("Upload schedule/bracket .txt", type=["txt"], key=f"{root_key}_txt_file")
         raw_txt = up_txt.getvalue().decode("utf-8", errors="replace") if up_txt else ""
-        txt_body = st.text_area("Or paste .txt matchups directly", value=raw_txt, height=180, key=f"{root_key}_txt_area")
+        pasted_txt = st.text_area("Or paste .txt matchups directly", height=180, key=f"{root_key}_txt_area")
+        txt_body = raw_txt.strip() or pasted_txt.strip()
 
-        if txt_body.strip():
+        if txt_body:
             pairs = parse_schedule_txt(txt_body)
             sheet_games = _extract_sheet_games(frame)
             used_sheet_ids = {str(g.get("sheet_game_id")) for g in games if g.get("sheet_game_id")}
@@ -401,21 +402,22 @@ def _render_schedule_section(
                 hit = next(
                     (
                         sg for sg in sheet_games
-                        if str(sg.get("game_id")) not in used_sheet_ids
+                        if str(sg.get("sheet_game_id") or sg.get("game_id") or "") not in used_sheet_ids
                         and {canon_key(sg.get("team_a", "")), canon_key(sg.get("team_b", ""))} == {ka, kb}
                     ),
                     None,
                 )
                 if hit:
-                    used_sheet_ids.add(str(hit["game_id"]))
-                    flip = canon_key(hit["team_a"]) != ka
-                    sa = hit["score_b"] if flip else hit["score_a"]
-                    sb = hit["score_a"] if flip else hit["score_b"]
+                    sid = str(hit.get("sheet_game_id") or hit.get("game_id") or "")
+                    used_sheet_ids.add(sid)
+                    flip = canon_key(hit.get("team_a", "")) != ka
+                    sa = hit.get("score_b") if flip else hit.get("score_a")
+                    sb = hit.get("score_a") if flip else hit.get("score_b")
                     built.append({
                         "qcl_game_id": f"S{txt_sn}-{_slug(txt_wk)}-{idx:02d}",
                         "edition": txt_ed, "season": txt_sn, "week": txt_wk,
                         "team_a": ta, "team_b": tb, "scheduled_at_et": now_iso,
-                        "status": "final", "sheet_game_id": str(hit["game_id"]),
+                        "status": "final", "sheet_game_id": sid,
                         "score_a": sa, "score_b": sb,
                     })
                 else:
