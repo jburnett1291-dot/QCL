@@ -4051,7 +4051,9 @@ def _render_news():
                     "w_pts": w_pts,
                     "l_pts": l_pts,
                     "w_fg": f"{int(w_row.get('FGM', 0) or 0)}/{int(w_row.get('FGA', 0) or 0)}",
+                    "l_fg": f"{int(l_row.get('FGM', 0) or 0)}/{int(l_row.get('FGA', 0) or 0)}",
                     "w_3p": f"{int(w_row.get('3PM', 0) or 0)}/{int(w_row.get('3PA', 0) or 0)}",
+                    "l_3p": f"{int(l_row.get('3PM', 0) or 0)}/{int(l_row.get('3PA', 0) or 0)}",
                     "top_line": top_line,
                     "era": str(w_row.get("Era") or "QCL Live Ledger").strip(),
                 })
@@ -4095,7 +4097,15 @@ def _render_news():
                     "series_id": f"SHEET-{glist[-1]['gid']}",
                     "body": f"**{glist[-1]['era']} Box Score Wire** — Updated automatically from the live QCL Google Sheet.\n\n" + "\n\n".join(score_lines),
                     "_teams": (s_a, s_b),
-                    "_h2h": [{"gkey": g["gid"], "w_pts": g["w_pts"], "l_pts": g["l_pts"]} for g in glist],
+                    "_h2h": [{
+                        "gkey": g["gid"],
+                        "w_pts": g["w_pts"],
+                        "l_pts": g["l_pts"],
+                        "w_fg": g.get("w_fg", "0/0"),
+                        "l_fg": g.get("l_fg", "0/0"),
+                        "w_3p": g.get("w_3p", "0/0"),
+                        "l_3p": g.get("l_3p", "0/0"),
+                    } for g in glist],
                     "_series": None,
                     "_is_upset": False,
                 })
