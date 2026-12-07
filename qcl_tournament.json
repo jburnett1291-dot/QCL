@@ -188,9 +188,12 @@
         }
       ],
       "best_of": 3,
-      "status": "pending",
-      "winner_id": null,
-      "wins": null,
+      "status": "completed",
+      "winner_id": "nightmare-city",
+      "wins": [
+        2,
+        0
+      ],
       "games": []
     },
     {
@@ -205,9 +208,12 @@
         }
       ],
       "best_of": 3,
-      "status": "pending",
-      "winner_id": null,
-      "wins": null,
+      "status": "completed",
+      "winner_id": "elevate-2k",
+      "wins": [
+        0,
+        2
+      ],
       "games": []
     },
     {
@@ -222,9 +228,12 @@
         }
       ],
       "best_of": 3,
-      "status": "pending",
-      "winner_id": null,
-      "wins": null,
+      "status": "completed",
+      "winner_id": "luv-twelve",
+      "wins": [
+        0,
+        2
+      ],
       "games": []
     },
     {
@@ -239,9 +248,12 @@
         }
       ],
       "best_of": 3,
-      "status": "pending",
-      "winner_id": null,
-      "wins": null,
+      "status": "completed",
+      "winner_id": "above-all",
+      "wins": [
+        2,
+        0
+      ],
       "games": []
     },
     {
@@ -256,9 +268,12 @@
         }
       ],
       "best_of": 3,
-      "status": "pending",
-      "winner_id": null,
-      "wins": null,
+      "status": "completed",
+      "winner_id": "elevate-2k",
+      "wins": [
+        2,
+        0
+      ],
       "games": []
     },
     {

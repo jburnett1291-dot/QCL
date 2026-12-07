@@ -5617,9 +5617,26 @@ def load_data():
         df['ORtg_Game'] = np.where(df['Poss_Raw'] > 0, df['PTS'] / df['Poss_Raw'] * 100, 0)
 
 
-        # --- PROXY STATS ---
+        # --- PROXY STATS & ONE-CLICK GAME CLASSIFICATION OVERRIDES ---
         df['Game_Type'] = np.where(df['Game_ID'] >= 9000, 'Playoffs',
                                    np.where(df['Game_ID'] >= 8000, 'Tournament', 'Regular Season'))
+        try:
+            _ov_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "game_overrides.json")
+            if os.path.exists(_ov_path):
+                with open(_ov_path, "r", encoding="utf-8") as _ovf:
+                    _ov_map = json.load(_ovf).get("overrides", {})
+                if _ov_map:
+                    def _apply_game_override(row):
+                        ed = str(row.get("Game Edition", "")).strip()
+                        sn = str(row.get("Season", "")).strip()
+                        gid = str(int(row["Game_ID"])) if pd.notna(row.get("Game_ID")) else ""
+                        for k in (f"{ed}|{sn}|{gid}", f"{ed}|{gid}", gid):
+                            if k in _ov_map and _ov_map[k] in ("Regular Season", "Tournament", "Playoffs"):
+                                return _ov_map[k]
+                        return row["Game_Type"]
+                    df["Game_Type"] = df.apply(_apply_game_override, axis=1)
+        except Exception:
+            pass
         players_df = df[df['Type'].astype(str).str.lower() == 'player'].copy()
         players_df = players_df.sort_values(by=key)
         players_df['Position_Num'] = players_df.groupby(key).cumcount() + 1

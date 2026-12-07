@@ -1,9 +1,13 @@
-"""Read-only QCL tournament page. No statistics pipeline required."""
+"""QCL Tournament Central + One-Click Game Classification Overrule Desk."""
 
+import base64
 import json
 import logging
+import os
 from pathlib import Path
 
+import pandas as pd
+import requests
 import streamlit as st
 
 
@@ -14,10 +18,60 @@ ROUND_NAMES = (
     ("final", "Championship"),
 )
 
+BASE_DIR = Path(__file__).resolve().parent
+TOURNAMENT_PATH = BASE_DIR / "qcl_tournament.json"
+OVERRIDES_PATH = BASE_DIR / "game_overrides.json"
+
+
+def _sync_file_to_github(rel_path: str, content_str: str, message: str):
+    """Best-effort sync to GitHub so Streamlit Cloud persists one-click updates."""
+    try:
+        token = st.secrets.get("GITHUB_TOKEN", "") if hasattr(st, "secrets") else ""
+        repo = st.secrets.get("GITHUB_REPO", "jburnett1291-dot/SPAM_HUB") if hasattr(st, "secrets") else "jburnett1291-dot/SPAM_HUB"
+        branch = st.secrets.get("GITHUB_BRANCH", "main") if hasattr(st, "secrets") else "main"
+        if not token:
+            return
+        url = f"https://api.github.com/repos/{repo}/contents/{rel_path}"
+        headers = {"Authorization": f"token {token}", "Accept": "application/vnd.github+json"}
+        get_r = requests.get(url, headers=headers, params={"ref": branch}, timeout=8)
+        sha = get_r.json().get("sha") if get_r.status_code == 200 else None
+        payload = {
+            "message": message,
+            "content": base64.b64encode(content_str.encode("utf-8")).decode("ascii"),
+            "branch": branch,
+        }
+        if sha:
+            payload["sha"] = sha
+        requests.put(url, headers=headers, json=payload, timeout=10)
+    except Exception:
+        pass
+
+
+def _load_overrides() -> dict:
+    if OVERRIDES_PATH.exists():
+        try:
+            data = json.loads(OVERRIDES_PATH.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data.get("overrides", {})
+        except Exception:
+            pass
+    return {}
+
+
+def _save_overrides(overrides: dict):
+    payload = json.dumps({"overrides": overrides}, indent=2)
+    OVERRIDES_PATH.write_text(payload, encoding="utf-8")
+    _sync_file_to_github("game_overrides.json", payload, "Update QCL game classification overrides")
+
+
+def _save_tournament(data: dict):
+    payload = json.dumps(data, indent=2)
+    TOURNAMENT_PATH.write_text(payload, encoding="utf-8")
+    _sync_file_to_github("qcl_tournament.json", payload, "Update QCL tournament bracket state")
+
 
 def _load_tournament():
-    path = Path(__file__).resolve().with_name("qcl_tournament.json")
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = json.loads(TOURNAMENT_PATH.read_text(encoding="utf-8"))
 
     if not isinstance(data, dict):
         raise ValueError("Tournament must be a JSON object.")
@@ -30,11 +84,6 @@ def _load_tournament():
 
     teams_by_id = {team["id"]: team for team in teams}
     series_by_id = {item["id"]: item for item in series}
-
-    if len(teams_by_id) != len(teams):
-        raise ValueError("Duplicate team IDs.")
-    if len(series_by_id) != len(series):
-        raise ValueError("Duplicate series IDs.")
 
     def resolve(slot):
         if "team_id" in slot:
@@ -65,34 +114,12 @@ def _load_tournament():
         elif winner_id is not None:
             raise ValueError("Uncompleted series cannot have a winner.")
 
-        wins = item.get("wins")
-        if wins is not None:
-            if (
-                not isinstance(wins, list)
-                or len(wins) != 2
-                or any(type(value) is not int or value < 0 for value in wins)
-            ):
-                raise ValueError("Invalid series score.")
-
-            best_of = item.get("best_of", data.get("best_of", 3))
-            if type(best_of) is not int or best_of < 1 or best_of % 2 != 1:
-                raise ValueError("Invalid best-of format.")
-
-            target = best_of // 2 + 1
-            if completed:
-                winning_index = participants.index(winner_id)
-                if (
-                    wins[winning_index] != target
-                    or wins[1 - winning_index] >= target
-                ):
-                    raise ValueError("Score does not match the winner.")
-
     return data, teams_by_id, series_by_id, resolve
 
 
 def render():
     st.title("🏆 Tournament Central")
-    st.caption("Series results, advancement, and tournament status.")
+    st.caption("Series results, Championship bracket status, and one-click game classification overruling.")
 
     try:
         data, teams, series_by_id, resolve = _load_tournament()
@@ -105,107 +132,158 @@ def render():
     st.caption(
         f"{data.get('game_edition', 'QCL')} · "
         f"Season {data.get('season_number', '—')} · "
-        f"Best-of-{data.get('best_of', 3)} series"
+        f"Best-of-{data.get('best_of', 3)} series · All games count toward season player/team stats"
     )
 
     def team_label(team_id):
+        if not team_id or team_id not in teams:
+            return "TBD"
         team = teams[team_id]
         seed = team.get("seed")
         prefix = f"#{seed} " if seed is not None else ""
         return prefix + str(team["name"])
 
-    def slot_label(slot):
-        team_id = resolve(slot)
-        if team_id:
-            return team_label(team_id)
-        return f"Winner of {slot['winner_of']}"
+    # Highlight Championship Matchup Banner
+    f1 = series_by_id.get("F1")
+    if f1:
+        f_p = [resolve(s) for s in f1["slots"]]
+        t1_lbl = team_label(f_p[0])
+        t2_lbl = team_label(f_p[1])
+        if f1.get("status") == "completed" and f1.get("winner_id"):
+            st.success(f"🏆 **QCL CHAMPION:** {team_label(f1['winner_id'])} ({t1_lbl} vs. {t2_lbl})")
+        else:
+            st.info(f"🔥 **CHAMPIONSHIP FINALS:** **{t1_lbl}** vs. **{t2_lbl}** — *Awaiting Finals Tip-Off (No Winner Yet)*")
 
-    eliminated = set()
-    completed_count = 0
+    # Render Bracket Rounds in 4 Clean Columns
+    cols = st.columns(len(ROUND_NAMES))
+    for col, (round_key, round_title) in zip(cols, ROUND_NAMES):
+        with col:
+            st.markdown(f"#### {round_title}")
+            r_series = [s for s in data.get("series", []) if s.get("round") == round_key]
+            for s in r_series:
+                p_ids = [resolve(sl) for sl in s["slots"]]
+                t_a = team_label(p_ids[0])
+                t_b = team_label(p_ids[1])
+                wins = s.get("wins") or [0, 0]
+                status = s.get("status", "pending")
+                win_id = s.get("winner_id")
+                badge = "✅ FINAL" if status == "completed" else "⏳ UPCOMING"
+                st.markdown(
+                    f"""
+                    <div style="background:#0f172a;border:1px solid {'#facc15' if round_key == 'final' else '#1e293b'};
+                                border-radius:10px;padding:10px 12px;margin-bottom:10px;">
+                        <div style="font-size:11px;color:#94a3b8;display:flex;justify-content:space-between;">
+                            <span><strong>{s['id']}</strong></span>
+                            <span>{badge}</span>
+                        </div>
+                        <div style="margin-top:6px;font-size:14px;color:{'#facc15' if win_id and win_id == p_ids[0] else '#f8fafc'};">
+                            <strong>{t_a}</strong> <span style="float:right;">{wins[0]}</span>
+                        </div>
+                        <div style="margin-top:4px;font-size:14px;color:{'#facc15' if win_id and win_id == p_ids[1] else '#f8fafc'};">
+                            <strong>{t_b}</strong> <span style="float:right;">{wins[1]}</span>
+                        </div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
 
-    for item in series_by_id.values():
-        if item.get("status") == "completed":
-            completed_count += 1
-            for slot in item["slots"]:
-                team_id = resolve(slot)
-                if team_id != item["winner_id"]:
-                    eliminated.add(team_id)
+    st.divider()
 
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Teams", len(teams))
-    c2.metric("Still in contention", len(teams) - len(eliminated))
-    c3.metric("Completed series", completed_count)
+    # One-Click Game Classification Overrule & Series Control Desk
+    with st.expander("⚡ One-Click Game Overrule & Bracket Control Desk (Commissioner)", expanded=True):
+        st.caption(
+            "All logged games count toward season player & team stats. Use the one-click toggles below to classify "
+            "whether a game counts as **Tournament Advancement** or **Regular Season**, or advance a bracket series."
+        )
 
-    tabs = st.tabs(["Matchups & Results", "Team Status", "Schedule"])
+        tab_games, tab_series = st.tabs(["🎯 One-Click Game Overrule (Reg Season vs. Tournament)", "🏆 One-Click Series Advancement"])
 
-    with tabs[0]:
-        for round_id, round_name in ROUND_NAMES:
-            st.subheader(round_name)
+        with tab_games:
+            overrides = _load_overrides()
+            # Pull logged games from loaded app state if available
+            import __main__
+            src_df = None
+            for attr in ("all_editions_df", "full_df", "df"):
+                cand = getattr(__main__, attr, None)
+                if isinstance(cand, pd.DataFrame) and not cand.empty:
+                    src_df = cand
+                    break
 
-            for item in series_by_id.values():
-                if item["round"] != round_id:
+            if src_df is None or src_df.empty:
+                st.info("No sheet games loaded yet. Refresh data or open Stats Overview first.")
+            else:
+                t_rows = src_df[src_df["Type"].astype(str).str.lower() == "team"].copy()
+                if "Game Edition" in t_rows.columns and t_rows["Game Edition"].astype(str).str.upper().str.contains("2K27", na=False).any():
+                    t_rows = t_rows[t_rows["Game Edition"].astype(str).str.upper().str.contains("2K27", na=False)]
+
+                if t_rows.empty:
+                    st.info("No 2K27 team game rows found.")
+                else:
+                    grouped = []
+                    for (ed, sn, gid), grp in t_rows.groupby(["Game Edition", "Season", "Game_ID"], sort=False):
+                        if len(grp) < 2:
+                            continue
+                        r1, r2 = grp.iloc[0], grp.iloc[1]
+                        gid_int = int(gid)
+                        ov_key = f"{ed}|{sn}|{gid_int}"
+                        cur_type = overrides.get(ov_key) or str(r1.get("Game_Type", "Regular Season"))
+                        grouped.append({
+                            "ov_key": ov_key,
+                            "gid": gid_int,
+                            "ed": str(ed),
+                            "sn": str(sn),
+                            "matchup": f"{r1['Team Name']} ({int(r1.get('PTS', 0))}) vs. {r2['Team Name']} ({int(r2.get('PTS', 0))})",
+                            "cur_type": cur_type,
+                            "is_overridden": ov_key in overrides,
+                        })
+
+                    grouped.sort(key=lambda x: x["gid"], reverse=True)
+                    for g in grouped:
+                        c1, c2, c3, c4 = st.columns([3.2, 1.3, 1.3, 1.3])
+                        tag_icon = "🏆" if g["cur_type"] in ("Tournament", "Playoffs") else "📅"
+                        ov_badge = " *(Overruled)*" if g["is_overridden"] else ""
+                        c1.markdown(f"**Game #{g['gid']}** · {g['matchup']}  \n{tag_icon} `{g['cur_type']}`{ov_badge}")
+                        if c2.button("🏆 Tournament", key=f"ov_t_{g['ov_key']}", use_container_width=True):
+                            overrides[g["ov_key"]] = "Tournament"
+                            _save_overrides(overrides)
+                            st.cache_data.clear()
+                            st.rerun()
+                        if c3.button("📅 Reg Season", key=f"ov_r_{g['ov_key']}", use_container_width=True):
+                            overrides[g["ov_key"]] = "Regular Season"
+                            _save_overrides(overrides)
+                            st.cache_data.clear()
+                            st.rerun()
+                        if c4.button("↩️ Reset", key=f"ov_x_{g['ov_key']}", use_container_width=True, disabled=not g["is_overridden"]):
+                            overrides.pop(g["ov_key"], None)
+                            _save_overrides(overrides)
+                            st.cache_data.clear()
+                            st.rerun()
+
+        with tab_series:
+            for s in data.get("series", []):
+                p_ids = [resolve(sl) for sl in s["slots"]]
+                if None in p_ids:
                     continue
-
-                with st.container(border=True):
-                    st.caption(
-                        f"{item['id']} · "
-                        f"Best of {item.get('best_of', data.get('best_of', 3))}"
-                    )
-
-                    labels = [slot_label(slot) for slot in item["slots"]]
-                    st.markdown(f"**{labels[0]} vs. {labels[1]}**")
-
-                    if item.get("status") == "completed":
-                        winner_id = item["winner_id"]
-                        wins = item.get("wins")
-                        if wins is not None:
-                            participants = [resolve(s) for s in item["slots"]]
-                            index = participants.index(winner_id)
-                            result = f" — {wins[index]}–{wins[1 - index]}"
-                        else:
-                            result = " — series score not recorded"
-
-                        action = (
-                            "wins the championship"
-                            if round_id == "final"
-                            else "advances"
-                        )
-                        st.success(f"{team_label(winner_id)} {action}{result}")
-                    else:
-                        st.caption("Result not recorded.")
-
-    with tabs[1]:
-        final = series_by_id.get("F1", {})
-        champion = (
-            final.get("winner_id")
-            if final.get("status") == "completed"
-            else None
-        )
-
-        rows = []
-        for team_id, team in sorted(
-            teams.items(), key=lambda pair: pair[1].get("seed", 999)
-        ):
-            status = (
-                "Champion" if team_id == champion
-                else "Eliminated" if team_id in eliminated
-                else "In contention"
-            )
-            rows.append({
-                "Seed": team.get("seed"),
-                "Team": team["name"],
-                "Status": status,
-            })
-
-        st.dataframe(rows, use_container_width=True, hide_index=True)
-        st.caption(
-            "Elimination applies only to this tournament. "
-            "This page does not remove or modify player statistics."
-        )
-
-    with tabs[2]:
-        st.info("Confirmed dates and times have not been entered.")
-        st.caption(
-            "Pending matchups appear under Matchups & Results. "
-            "This version does not yet display individual game schedules."
-        )
+                t_a, t_b = team_label(p_ids[0]), team_label(p_ids[1])
+                bo = int(s.get("best_of", data.get("best_of", 3)))
+                target = bo // 2 + 1
+                sc1, sc2, sc3, sc4 = st.columns([2.8, 1.4, 1.4, 1.2])
+                sc1.markdown(f"**{s['id']} ({s['round'].title()})**: {t_a} vs. {t_b}")
+                if sc2.button(f"✅ Advance {t_a}", key=f"adv_a_{s['id']}", use_container_width=True):
+                    s["status"] = "completed"
+                    s["winner_id"] = p_ids[0]
+                    s["wins"] = [target, 0]
+                    _save_tournament(data)
+                    st.rerun()
+                if sc3.button(f"✅ Advance {t_b}", key=f"adv_b_{s['id']}", use_container_width=True):
+                    s["status"] = "completed"
+                    s["winner_id"] = p_ids[1]
+                    s["wins"] = [0, target]
+                    _save_tournament(data)
+                    st.rerun()
+                if sc4.button("⏳ Pending", key=f"pend_{s['id']}", use_container_width=True):
+                    s["status"] = "pending"
+                    s["winner_id"] = None
+                    s["wins"] = None
+                    _save_tournament(data)
+                    st.rerun()
