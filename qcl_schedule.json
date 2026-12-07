@@ -44,6 +44,196 @@
       "score_a": null,
       "score_b": null,
       "discord_channel_id": "1577046478457667674"
+    },
+    {
+      "qcl_game_id": "S1-group-slate-01",
+      "edition": "2K27",
+      "season": 1,
+      "week": "Group Slate",
+      "team_a": "Bucket chasers",
+      "team_b": "Elevate 2k",
+      "scheduled_at_et": "2026-12-07T10:00:29.774380-05:00",
+      "status": "scheduled"
+    },
+    {
+      "qcl_game_id": "S1-group-slate-02",
+      "edition": "2K27",
+      "season": 1,
+      "week": "Group Slate",
+      "team_a": "Bucket chasers",
+      "team_b": "The Coalition",
+      "scheduled_at_et": "2026-12-07T10:00:29.774380-05:00",
+      "status": "scheduled"
+    },
+    {
+      "qcl_game_id": "S1-group-slate-03",
+      "edition": "2K27",
+      "season": 1,
+      "week": "Group Slate",
+      "team_a": "Bucket chasers",
+      "team_b": "URGxElite",
+      "scheduled_at_et": "2026-12-07T10:00:29.774380-05:00",
+      "status": "scheduled"
+    },
+    {
+      "qcl_game_id": "S1-group-slate-04",
+      "edition": "2K27",
+      "season": 1,
+      "week": "Group Slate",
+      "team_a": "X.V",
+      "team_b": "Rogue",
+      "scheduled_at_et": "2026-12-07T10:00:29.774380-05:00",
+      "status": "scheduled"
+    },
+    {
+      "qcl_game_id": "S1-group-slate-05",
+      "edition": "2K27",
+      "season": 1,
+      "week": "Group Slate",
+      "team_a": "X.V",
+      "team_b": "Nightmare city",
+      "scheduled_at_et": "2026-12-07T10:00:29.774380-05:00",
+      "status": "scheduled"
+    },
+    {
+      "qcl_game_id": "S1-group-slate-06",
+      "edition": "2K27",
+      "season": 1,
+      "week": "Group Slate",
+      "team_a": "X.V",
+      "team_b": "P.T.S.D.",
+      "scheduled_at_et": "2026-12-07T10:00:29.774380-05:00",
+      "status": "scheduled"
+    },
+    {
+      "qcl_game_id": "S1-group-slate-07",
+      "edition": "2K27",
+      "season": 1,
+      "week": "Group Slate",
+      "team_a": "Chosen1s",
+      "team_b": "Lightsout Esports",
+      "scheduled_at_et": "2026-12-07T10:00:29.774380-05:00",
+      "status": "scheduled"
+    },
+    {
+      "qcl_game_id": "S1-group-slate-08",
+      "edition": "2K27",
+      "season": 1,
+      "week": "Group Slate",
+      "team_a": "Chosen1s",
+      "team_b": "LUV TWELVE",
+      "scheduled_at_et": "2026-12-07T10:00:29.774380-05:00",
+      "status": "scheduled"
+    },
+    {
+      "qcl_game_id": "S1-group-slate-09",
+      "edition": "2K27",
+      "season": 1,
+      "week": "Group Slate",
+      "team_a": "Chosen1s",
+      "team_b": "Elevate 2k",
+      "scheduled_at_et": "2026-12-07T10:00:29.774380-05:00",
+      "status": "scheduled"
+    },
+    {
+      "qcl_game_id": "S1-group-slate-10",
+      "edition": "2K27",
+      "season": 1,
+      "week": "Group Slate",
+      "team_a": "Elevate 2k",
+      "team_b": "URGxElite",
+      "scheduled_at_et": "2026-12-07T10:00:29.774380-05:00",
+      "status": "scheduled"
+    },
+    {
+      "qcl_game_id": "S1-group-slate-11",
+      "edition": "2K27",
+      "season": 1,
+      "week": "Group Slate",
+      "team_a": "The Coalition",
+      "team_b": "Above All",
+      "scheduled_at_et": "2026-12-07T10:00:29.774380-05:00",
+      "status": "scheduled"
+    },
+    {
+      "qcl_game_id": "S1-group-slate-12",
+      "edition": "2K27",
+      "season": 1,
+      "week": "Group Slate",
+      "team_a": "The Coalition",
+      "team_b": "P.T.S.D.",
+      "scheduled_at_et": "2026-12-07T10:00:29.774380-05:00",
+      "status": "scheduled"
+    },
+    {
+      "qcl_game_id": "S1-group-slate-13",
+      "edition": "2K27",
+      "season": 1,
+      "week": "Group Slate",
+      "team_a": "HeartBreak",
+      "team_b": "Above All",
+      "scheduled_at_et": "2026-12-07T10:00:29.774380-05:00",
+      "status": "scheduled"
+    },
+    {
+      "qcl_game_id": "S1-group-slate-14",
+      "edition": "2K27",
+      "season": 1,
+      "week": "Group Slate",
+      "team_a": "HeartBreak",
+      "team_b": "Lightsout Esports",
+      "scheduled_at_et": "2026-12-07T10:00:29.774380-05:00",
+      "status": "scheduled"
+    },
+    {
+      "qcl_game_id": "S1-group-slate-15",
+      "edition": "2K27",
+      "season": 1,
+      "week": "Group Slate",
+      "team_a": "HeartBreak",
+      "team_b": "LUV TWELVE",
+      "scheduled_at_et": "2026-12-07T10:00:29.774380-05:00",
+      "status": "scheduled"
+    },
+    {
+      "qcl_game_id": "S1-group-slate-16",
+      "edition": "2K27",
+      "season": 1,
+      "week": "Group Slate",
+      "team_a": "Lightsout Esports",
+      "team_b": "Rogue",
+      "scheduled_at_et": "2026-12-07T10:00:29.774380-05:00",
+      "status": "scheduled"
+    },
+    {
+      "qcl_game_id": "S1-group-slate-17",
+      "edition": "2K27",
+      "season": 1,
+      "week": "Group Slate",
+      "team_a": "Nightmare city",
+      "team_b": "P.T.S.D.",
+      "scheduled_at_et": "2026-12-07T10:00:29.774380-05:00",
+      "status": "scheduled"
+    },
+    {
+      "qcl_game_id": "S1-group-slate-18",
+      "edition": "2K27",
+      "season": 1,
+      "week": "Group Slate",
+      "team_a": "Rogue",
+      "team_b": "Above All",
+      "scheduled_at_et": "2026-12-07T10:00:29.774380-05:00",
+      "status": "scheduled"
+    },
+    {
+      "qcl_game_id": "S1-group-slate-19",
+      "edition": "2K27",
+      "season": 1,
+      "week": "Group Slate",
+      "team_a": "LUV TWELVE",
+      "team_b": "URGxElite",
+      "scheduled_at_et": "2026-12-07T10:00:29.774380-05:00",
+      "status": "scheduled"
     }
   ]
 }
